@@ -6,6 +6,11 @@ After=local-fs.target
 Type=oneshot
 ExecStart=/usr/local/sbin/hayato-irq-balance
 RemainAfterExit=yes
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+ProtectKernelModules=yes
 
 [Install]
 WantedBy=multi-user.target

@@ -10,7 +10,7 @@ DEVICES_DIR="${DEVICES_DIR:-$DEVICES_REPO/devices}"
 KERNELS_DIR="${KERNELS_DIR:-$DEVICES_REPO/kernels}"
 
 DEVICE="${DEVICE:-google-asurada}"
-BUILD_ROOT="${BUILD_ROOT:-/var/tmp/hayato-build}"
+BUILD_ROOT="${BUILD_ROOT:-${HOME:-/root}/.cache/debian-aarch64}"
 WORK_DIR="${WORK_DIR:-$BUILD_ROOT/work}"
 SRC_DIR="${SRC_DIR:-$BUILD_ROOT/src}"
 _EXPLICIT_KERNEL_STAGE="${KERNEL_STAGE:-}"
@@ -23,6 +23,9 @@ fi
 
 load_device_context() {
 	local dev="${1:-$DEVICE}"
+	case "$dev" in
+		'' | *[!a-zA-Z0-9_-]*) die "invalid device name: $dev" ;;
+	esac
 	local dev_dir="$DEVICES_DIR/$dev"
 	[ -d "$dev_dir" ] || die "unknown device: $dev (expected in $DEVICES_DIR)"
 	[ -f "$dev_dir/deviceinfo" ] || die "missing $dev_dir/deviceinfo"
@@ -220,6 +223,7 @@ fi
 exit 0
 EOF
 	chmod 0755 "$pkg_dir/DEBIAN/postinst"
+	chmod -R go-w "$pkg_dir"
 
 	rm -f "$out_dir/${pkg_name}"_*.deb
 	deb_file="$out_dir/${pkg_name}_${pkg_ver}_${deb_arch}.deb"
@@ -264,6 +268,7 @@ package_device_deb() {
 			cp -a "$entry" "$pkg_dir/"
 		done
 	fi
+	chmod -R go-w "$pkg_dir"
 
 	size="$(du -sk --exclude=DEBIAN "$pkg_dir" | cut -f1)"
 	mkdir -p "$pkg_dir/DEBIAN" "$out_dir"
@@ -308,6 +313,7 @@ fi
 exit 0
 EOF
 	chmod 0755 "$pkg_dir/DEBIAN/postinst"
+	chmod -R go-w "$pkg_dir"
 
 	rm -f "$out_dir/${pkg_name}"_*.deb
 	deb_file="$out_dir/${pkg_name}_${pkg_ver}_${deb_arch}.deb"

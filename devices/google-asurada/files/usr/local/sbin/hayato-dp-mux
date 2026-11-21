@@ -36,7 +36,9 @@ for dev in /sys/bus/i2c/devices/*-0058; do
 	BUS=${BUS%%-*}
 	break
 done
-[ -n "$BUS" ] || exit 0
+case "$BUS" in
+'' | *[!0-9]*) exit 0 ;;
+esac
 [ -e "/dev/i2c-$BUS" ] || exit 0
 
 # i2c-tools lives in sbin, which a udev worker does not have on PATH.
