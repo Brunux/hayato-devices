@@ -11,3 +11,6 @@ cgpt
 vboot-kernel-utils
 depthcharge-tools
 lz4
+
+# ChromeOS top-row & Search key remapping (/etc/keyd/default.conf)
+keyd
