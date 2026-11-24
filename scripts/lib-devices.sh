@@ -251,6 +251,9 @@ package_device_deb() {
 	printf '%s\n' "$DEVICE" >"$pkg_dir/etc/hayato/device"
 	chmod 0644 "$pkg_dir/etc/hayato/device"
 	install -m 0644 "$DEVICE_DIR/deviceinfo" "$pkg_dir/etc/hayato/deviceinfo"
+	if [ -f "$DEVICE_DIR/kernel" ]; then
+		install -m 0644 "$DEVICE_DIR/kernel" "$pkg_dir/etc/hayato/kernel"
+	fi
 	if [ -f "$DEVICE_DIR/kernel-cmdline.conf" ]; then
 		install -m 0644 "$DEVICE_DIR/kernel-cmdline.conf" "$pkg_dir/etc/hayato/kernel-cmdline.conf"
 	fi
