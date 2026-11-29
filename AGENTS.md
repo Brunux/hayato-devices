@@ -73,6 +73,9 @@ See [`PORTING-PMOS-NURA.md`](PORTING-PMOS-NURA.md) for the complete postmarketOS
 
 ## Rules
 - Every patch listed in `kernels/<flavor>/patches/series` must exist on disk and apply cleanly.
+  `validate-devices.sh` dry-runs the series (`git apply`, no fuzz) against a pristine tree given by
+  `HAYATO_KERNEL_SRC` or found at `$SRC_DIR/linux-<version>`; without a tree it prints `SKIP`, so run it
+  with a tree after every `kernels/*/version` bump.
 - All files under `devices/<board>/files/usr/local/{bin,sbin}` and `check-device.sh` must be `0755`.
 - Run `./scripts/validate-devices.sh` before committing; `.github/workflows/devices.yml` enforces it.
 - Keep commits and docs in English. Never embed hardcoded home paths inside `devices/<board>/files/`.

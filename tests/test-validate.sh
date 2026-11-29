@@ -136,4 +136,70 @@ printf 'no-such-flavor\n' >"$TMP/devices/good/kernel"
 check_validate 1 "a device naming a missing kernel flavor fails" \
 	"failed load_device_context"
 
+
+# --- patches are dry-run against a kernel tree when one is available --------
+make_ktree() {
+	rm -rf "$TMP/ktree"
+	mkdir -p "$TMP/ktree/drivers"
+	printf 'VERSION = 6\nPATCHLEVEL = 12\nSUBLEVEL = 28\n' >"$TMP/ktree/Makefile"
+	printf 'one\ntwo\nthree\nfour\nfive\n' >"$TMP/ktree/drivers/foo.c"
+}
+patch_tree() {
+	reset_tree
+	mkdir -p "$TMP/kernels/arm64-mainline/patches"
+	printf 'a.patch\n' >"$TMP/kernels/arm64-mainline/patches/series"
+}
+
+make_ktree
+patch_tree
+export HAYATO_KERNEL_SRC="$TMP/ktree"
+cat >"$TMP/kernels/arm64-mainline/patches/a.patch" <<'PATCH'
+--- a/drivers/foo.c
++++ b/drivers/foo.c
+@@ -1,5 +1,6 @@
+ one
+ two
++two-and-a-half
+ three
+ four
+ five
+PATCH
+check_validate 0 "a patch that applies to the kernel tree passes" "a.patch applies cleanly"
+
+cat >"$TMP/kernels/arm64-mainline/patches/a.patch" <<'PATCH'
+--- a/drivers/foo.c
++++ b/drivers/foo.c
+@@ -1,5 +1,6 @@
+ one
+ TWO
++two-and-a-half
+ three
+ four
+ five
+PATCH
+check_validate 1 "a patch that does not apply to the kernel tree fails" "does not apply cleanly"
+
+# One line of wrong context is fuzz that plain `patch` accepts and git apply refuses.
+cat >"$TMP/kernels/arm64-mainline/patches/a.patch" <<'PATCH'
+--- a/drivers/foo.c
++++ b/drivers/foo.c
+@@ -1,5 +1,6 @@
+ one
+ two
++two-and-a-half
+ three
+ four
+ FIVE
+PATCH
+check_validate 1 "a patch that only applies with fuzz fails" "does not apply cleanly"
+
+printf '6.1.1\n' >"$TMP/kernels/arm64-mainline/version"
+check_validate 1 "a kernel tree of another version fails" "version file says"
+
+patch_tree
+printf 'x\n' >"$TMP/kernels/arm64-mainline/patches/a.patch"
+export HAYATO_KERNEL_SRC="$TMP/nonexistent"
+check_validate 0 "no kernel tree skips the dry-run loudly" "patches not dry-run"
+unset HAYATO_KERNEL_SRC
+
 finish
