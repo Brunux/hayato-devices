@@ -22,7 +22,7 @@ a board. Prose may say "the Hayato Chromebook" for the hardware and "Hayato" for
     board-specific toggles in `devices/<board>/kernel.config`.
   - `scripts/build-kernel.sh` merges `defconfig` + `base.config` + fragments via
     `scripts/kconfig/merge_config.sh`, then runs `olddefconfig` and checks for config drift.
-- **`mediatek-mt81`**: Custom source config (`7.2.7` + 8 out-of-tree patches including `mt8183-fix-bluetooth.patch` + strict `HZ=1000` / `MGLRU` / `schedutil` assertions in `check-device.sh`) shared by `google-asurada` (MT8192) and `google-kukui` (MT8183) ChromeOS families.
+- **`mediatek-mt81`**: Custom source config (`7.2.7` + the out-of-tree patches listed in `patches/series`, currently 10, including `mt8183-fix-bluetooth.patch`; THP defaults to `madvise` + strict `HZ=1000` / `MGLRU` / `schedutil` assertions in `check-device.sh`) shared by `google-asurada` (MT8192) and `google-kukui` (MT8183) ChromeOS families.
 - **Debian Packaging (`package_kernel_deb` & `package_device_deb` in `scripts/lib-devices.sh`)**:
   Source-built kernels default to `BUILD_DEB=yes` in `scripts/build-kernel.sh`, staging
   `linux-image-hayato-<flavor>_<kver>+hayato<ver>-1hayato1_<arch>.deb` (with DTBs in both `/boot/dtbs/`
@@ -48,8 +48,29 @@ a board. Prose may say "the Hayato Chromebook" for the hardware and "Hayato" for
     known-bad properties or board, must be bounded or self-clearing, and its commit
     text states the symptom, the boards it was tested on and when to drop it.
 
+- **Kernel patch provenance** (`mediatek-mt81`): every patch states in its header the symptom it fixes,
+  the boards it was tested on and when to drop it. Known gaps, to document when verified on hardware:
+  `mtk-pmdomain.patch` sets `GENPD_FLAG_NO_STAY_ON` on every MediaTek power domain (reason and tested
+  boards unrecorded; re-test display/audio probe on asurada and kukui after each version bump), and the
+  five `mt8186-*` patches serve no shipped board (corsola) yet still must be re-resolved on every rebase.
+- **keyd `[ids]` hashes** in `google-asurada/files/etc/keyd/default.conf` change with the kernel: re-validate
+  them (`check-device.sh` asserts `cros_ec_buttons` keeps its switch events) on every kernel bump.
+- **Device deb**: `package_device_deb` declares every `/etc` overlay file as a conffile, derives `Depends:`
+  from `packages.list` (keyd, i2c-tools, firmware-*), restarts keyd and refreshes the initramfs in `postinst`
+  and undoes the initramfs module lines in `postrm`. Board hardware resets after resume belong in
+  `files/usr/lib/systemd/system-sleep/` (root, `0755`), not in a user idle chain.
+- **Checks must be able to fail**: every script shipped in `files/` has a `check-device.sh` assertion that
+  fails when its effect is missing (e.g. `hayato-irq-balance` is asserted per IRQ group), and kernel options
+  are read from `/boot/config-$(uname -r)`, never from the first glob match.
+- **Version**: `devices/VERSION` follows the umbrella `VERSION`; `resolve_hayato_version` fails rather than
+  stamping a stale default.
+
 ## How to Add a New Mainline Board (6 Steps)
 See [`PORTING-PMOS-NURA.md`](PORTING-PMOS-NURA.md) for the complete postmarketOS / Nura Linux porting checklist (`pmaports`, `depthcharge-tools` `boards.ini`, Debian `forky` firmware/UCM2 pitfalls, and `hayato installer` compatibility).
+
+> A **depthcharge** (ChromeOS) board: copy `devices/google-asurada/` instead of the template and use the
+> `mediatek-mt81`-style monolithic kernel; the steps below describe the fragment-based `arm64-mainline` path.
+> Paths are `devices/devices/<codename>/` from the repository root.
 
 1. Copy `devices/_template/` to `devices/<codename>/` (match `deviceinfo_codename`).
 2. Fill `deviceinfo`:

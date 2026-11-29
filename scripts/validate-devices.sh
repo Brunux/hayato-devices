@@ -107,6 +107,14 @@ for dev_dir in "$DEVICES_DIR"/*; do
 		[ -f "$dev_dir/deviceinfo" ] && [ -f "$dev_dir/kernel" ] && [ -f "$dev_dir/check-device.sh" ] ||
 			err "_template is incomplete"
 		pass "device _template complete"
+		# The template must itself load and carry a check that can fail.
+		if (load_device_context "$dev" >/dev/null 2>&1); then
+			pass "device _template loads through load_device_context"
+		else
+			err "_template failed load_device_context"
+		fi
+		grep -q '^[[:space:]]*fail ' "$dev_dir/check-device.sh" ||
+			err "_template/check-device.sh has no fail path: a copied board check could never fail"
 		continue
 	fi
 
@@ -130,6 +138,11 @@ for dev_dir in "$DEVICES_DIR"/*; do
 		while IFS= read -r binf; do
 			[ -x "$binf" ] || err "$dev: overlay binary not executable: ${binf#"$DEVICES_REPO/"}"
 		done < <(find "$dev_dir/files/usr/local" -type f 2>/dev/null || true)
+	fi
+	if [ -d "$dev_dir/files/usr/lib/systemd/system-sleep" ]; then
+		while IFS= read -r binf; do
+			[ -x "$binf" ] || err "$dev: system-sleep hook not executable: ${binf#"$DEVICES_REPO/"}"
+		done < <(find "$dev_dir/files/usr/lib/systemd/system-sleep" -type f 2>/dev/null || true)
 	fi
 	pass "device $dev validated ($KERNEL_FLAVOR $KERNEL_VERSION, $ARCH, mode=$KERNEL_CONFIG_MODE)"
 done

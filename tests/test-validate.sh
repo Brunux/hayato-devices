@@ -137,6 +137,25 @@ check_validate 1 "a device naming a missing kernel flavor fails" \
 	"failed load_device_context"
 
 
+# --- _template must load and carry a check that can fail ----------------------
+reset_tree
+mkdir -p "$TMP/devices/_template"
+printf 'arm64-mainline\n' >"$TMP/devices/_template/kernel"
+printf 'deviceinfo_codename="example"\ndeviceinfo_arch="aarch64"\ndeviceinfo_boot_type="extlinux"\n' \
+	>"$TMP/devices/_template/deviceinfo"
+printf '#!/bin/sh\nok "x"\n' >"$TMP/devices/_template/check-device.sh"
+check_validate 1 "a _template check that cannot fail is rejected" "has no fail path"
+printf '#!/bin/sh\nfail "x"\n' >"$TMP/devices/_template/check-device.sh"
+check_validate 0 "a _template that loads and can fail passes" "_template loads through load_device_context"
+
+# --- system-sleep hooks must be executable --------------------------------------
+reset_tree
+mkdir -p "$TMP/devices/good/files/usr/lib/systemd/system-sleep"
+printf '#!/bin/sh\n' >"$TMP/devices/good/files/usr/lib/systemd/system-sleep/hook"
+check_validate 1 "a non-executable system-sleep hook fails" "system-sleep hook not executable"
+chmod +x "$TMP/devices/good/files/usr/lib/systemd/system-sleep/hook"
+check_validate 0 "an executable system-sleep hook passes"
+
 # --- patches are dry-run against a kernel tree when one is available --------
 make_ktree() {
 	rm -rf "$TMP/ktree"

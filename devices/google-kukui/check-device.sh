@@ -144,13 +144,27 @@ fi
 
 section "Device: google-kukui Kernel Optimizations"
 
-_hz="$(zcat /proc/config.gz 2>/dev/null | sed -n 's/^CONFIG_HZ=//p' | head -n1)"
+# The running kernel's config: /boot/config-<release> first, /proc/config.gz as fallback.
+_kcfg="/boot/config-$(uname -r)"
+_hz=""
+if [ -r "$_kcfg" ]; then
+	_hz="$(sed -n 's/^CONFIG_HZ=//p' "$_kcfg" | head -n1)"
+elif [ -r /proc/config.gz ]; then
+	_hz="$(zcat /proc/config.gz 2>/dev/null | sed -n 's/^CONFIG_HZ=//p' | head -n1)"
+fi
 if [ "$_hz" = "1000" ]; then
 	ok "CONFIG_HZ=1000"
 elif [ -n "$_hz" ]; then
 	warn "CONFIG_HZ=$_hz (expected 1000 from mediatek-mt81)"
 else
-	info "CONFIG_HZ check skipped (/proc/config.gz unreadable)"
+	skip "CONFIG_HZ not verified (neither $_kcfg nor /proc/config.gz is readable)"
+fi
+
+if [ -r /sys/kernel/mm/transparent_hugepage/enabled ]; then
+	case "$(cat /sys/kernel/mm/transparent_hugepage/enabled 2>/dev/null)" in
+		*'[madvise]'*) ok "transparent hugepages: madvise" ;;
+		*) warn "transparent hugepages are not [madvise]: $(cat /sys/kernel/mm/transparent_hugepage/enabled) (compaction stalls on a small-RAM zram device)" ;;
+	esac
 fi
 
 if [ -r /sys/kernel/mm/lru_gen/enabled ]; then

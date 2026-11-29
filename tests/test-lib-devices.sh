@@ -158,6 +158,8 @@ printf 'nvme\n' >"$DEVICES_DIR/board-pkg/modules-initfs"
 printf '#!/bin/bash\ntrue\n' >"$DEVICES_DIR/board-pkg/check-device.sh"
 chmod 0755 "$DEVICES_DIR/board-pkg/check-device.sh"
 printf '# rule\n' >"$DEVICES_DIR/board-pkg/files/etc/udev/rules.d/99-test.rules"
+printf '# keymap\n' >"$DEVICES_DIR/board-pkg/files/etc/keyd.conf"
+printf '# packages\nkeyd\ni2c-tools\nfirmware-misc-nonfree\ncgpt\n' >"$DEVICES_DIR/board-pkg/packages.list"
 
 if command -v dpkg-deb >/dev/null 2>&1; then
 	(
@@ -184,7 +186,32 @@ if command -v dpkg-deb >/dev/null 2>&1; then
 		assert_false "kernel .deb strips host build symlink" bash -c "dpkg-deb -c '$kdeb' | grep -q '/lib/modules/$KERNEL_RELEASE/build'"
 		assert_contains "$(dpkg-deb -c "$ddeb")" "./etc/hayato/deviceinfo" "device .deb ships /etc/hayato/deviceinfo"
 		assert_contains "$(dpkg-deb -c "$ddeb")" "./usr/libexec/hayato/check/20-device.sh" "device .deb ships 20-device.sh"
+		_ctl="$(mktemp -d)"
+		rm -rf "$_ctl"; dpkg-deb -e "$ddeb" "$_ctl"
+		assert_contains "$(cat "$_ctl/conffiles")" "/etc/udev/rules.d/99-test.rules" "device .deb declares /etc overlay files as conffiles"
+		assert_contains "$(cat "$_ctl/conffiles")" "/etc/keyd.conf" "device .deb declares keyd map as conffile"
+		assert_false "device .deb does not declare /etc/hayato/* as conffiles" grep -q '/etc/hayato/' "$_ctl/conffiles"
+		assert_contains "$(grep '^Depends:' "$_ctl/control")" "keyd" "device .deb depends on keyd"
+		assert_contains "$(grep '^Depends:' "$_ctl/control")" "i2c-tools" "device .deb depends on i2c-tools"
+		assert_false "device .deb does not depend on image-build tools" bash -c "grep '^Depends:' '$_ctl/control' | grep -q cgpt"
+		assert_true "device .deb ships a postrm" test -x "$_ctl/postrm"
+		assert_contains "$(cat "$_ctl/postinst")" "try-restart keyd" "postinst restarts keyd"
+		assert_contains "$(cat "$_ctl/postinst")" "update-initramfs -u" "postinst refreshes the initramfs"
+		sh -n "$_ctl/postinst" && sh -n "$_ctl/postrm"
+		assert_eq 0 "$?" "maintainer scripts are valid sh"
+		rm -rf "$_ctl"
 	)
 fi
+
+# --- the Hayato version must resolve or fail, never fall back silently ------
+(
+	unset HAYATO_VERSION HAYATO_ROOT_DIR HAYATO_CORE_DIR
+	DEVICES_REPO="$TMP/nowhere/devices"
+	mkdir -p "$DEVICES_REPO"
+	out="$(resolve_hayato_version 2>&1)"
+	assert_ne 0 "$?" "a missing VERSION fails instead of stamping a stale version"
+	printf '9.8.7\n' >"$DEVICES_REPO/VERSION"
+	assert_eq "9.8.7" "$(resolve_hayato_version)" "devices/VERSION is the standalone source"
+)
 
 finish
