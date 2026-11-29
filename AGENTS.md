@@ -53,6 +53,11 @@ a board. Prose may say "the Hayato Chromebook" for the hardware and "Hayato" for
   `mtk-pmdomain.patch` sets `GENPD_FLAG_NO_STAY_ON` on every MediaTek power domain (reason and tested
   boards unrecorded; re-test display/audio probe on asurada and kukui after each version bump), and the
   five `mt8186-*` patches serve no shipped board (corsola) yet still must be re-resolved on every rebase.
+- **anx7625 boot-time i2c write errors** (`dummy 7-003f ... anx7625_reg_write`, B-015): the bridge probes
+  secondary addresses while `reset-gpios` is held low by `anx7625_dp_pins` in
+  `mt8192-asurada-external-display.patch`. Unverified fix (needs a kernel build and hardware): do not hold
+  reset low in `pinctrl-0`, or add a power-up delay as ChromeOS does; then confirm `dmesg` has no
+  `anx7625_reg_write` errors and `card*-DP-1` still appears.
 - **keyd `[ids]` hashes** in `google-asurada/files/etc/keyd/default.conf` change with the kernel: re-validate
   them (`check-device.sh` asserts `cros_ec_buttons` keeps its switch events) on every kernel bump.
 - **Device deb**: `package_device_deb` declares every `/etc` overlay file as a conffile, derives `Depends:`
