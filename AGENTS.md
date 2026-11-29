@@ -38,9 +38,15 @@ a board. Prose may say "the Hayato Chromebook" for the hardware and "Hayato" for
     `patches/sbs-battery-eio-is-no-data.patch` returns `-ENODATA` for that
     tunnel, which the core logs at debug level only; a real failure still
     surfaces through `present`/`health`. `patches/sbs-battery-cache-unsupported.patch`
-    then remembers the property, so UPower's poll stops talking to the EC after
-    the first read: the EC also serves input, and with a charger plugged in the
-    repeated SBS transactions made the touchpad lag.
+    then remembers the property, so UPower's poll stops talking to the EC: the EC
+    also serves input, and with a charger plugged in the repeated SBS transactions
+    made the touchpad lag. The cache is bounded: a property is cached only after 3
+    consecutive EIOs (a success resets the count), `capacity` is never cached, and
+    the whole cache expires after 5 minutes, so one transient EIO cannot silence a
+    property for the rest of the boot. Rule: a kernel patch that changes a generic
+    driver (the sbs-battery patches also hit `google-kukui`) must be gated to the
+    known-bad properties or board, must be bounded or self-clearing, and its commit
+    text states the symptom, the boards it was tested on and when to drop it.
 
 ## How to Add a New Mainline Board (6 Steps)
 See [`PORTING-PMOS-NURA.md`](PORTING-PMOS-NURA.md) for the complete postmarketOS / Nura Linux porting checklist (`pmaports`, `depthcharge-tools` `boards.ini`, Debian `forky` firmware/UCM2 pitfalls, and `hayato installer` compatibility).
