@@ -156,6 +156,18 @@ check_validate 1 "a non-executable system-sleep hook fails" "system-sleep hook n
 chmod +x "$TMP/devices/good/files/usr/lib/systemd/system-sleep/hook"
 check_validate 0 "an executable system-sleep hook passes"
 
+# --- no-common must name files _common ships; _common binaries are 0755 ------
+reset_tree
+mkdir -p "$TMP/devices/_common/files/usr/local/sbin"
+printf '#!/bin/sh\n' >"$TMP/devices/_common/files/usr/local/sbin/x"
+check_validate 1 "a non-executable _common binary fails" "_common: overlay binary not executable"
+chmod +x "$TMP/devices/_common/files/usr/local/sbin/x"
+check_validate 0 "an executable _common overlay passes" "_common overlay checked"
+printf 'usr/local/sbin/nope\n' >"$TMP/devices/good/no-common"
+check_validate 1 "no-common naming a missing shared file fails" "which _common does not ship"
+printf 'usr/local/sbin/x\n' >"$TMP/devices/good/no-common"
+check_validate 0 "no-common naming a shared file passes"
+
 # --- patches are dry-run against a kernel tree when one is available --------
 make_ktree() {
 	rm -rf "$TMP/ktree"

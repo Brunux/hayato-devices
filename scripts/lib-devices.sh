@@ -233,6 +233,30 @@ EOF
 	log "Packaged kernel -> $deb_file"
 }
 
+# stage_device_files DEST: lay the shared overlay (devices/_common/files) and
+# then the board's own files/ into DEST, board files winning. A board opts out
+# of shared files by listing their paths (relative to files/, one per line) in
+# devices/<board>/no-common. hayato-core calls this instead of copying
+# $DEVICE_DIR/files directly.
+stage_device_files() {
+	local dest="$1" common="$DEVICES_DIR/_common/files" skip
+	[ -n "${DEVICE_DIR:-}" ] || die "stage_device_files: DEVICE_DIR is not loaded"
+	mkdir -p "$dest"
+	if [ -d "$common" ]; then
+		cp -a "$common/." "$dest/"
+		if [ -f "$DEVICE_DIR/no-common" ]; then
+			while read -r skip; do
+				case "$skip" in '' | '#'*) continue ;; /* | *..*) die "no-common: bad path '$skip'" ;; esac
+				rm -rf "${dest:?}/$skip"
+			done <"$DEVICE_DIR/no-common"
+		fi
+	fi
+	if [ -d "$DEVICE_DIR/files" ]; then
+		cp -a "$DEVICE_DIR/files/." "$dest/"
+		rm -f "$dest/.keep"
+	fi
+}
+
 package_device_deb() {
 	umask 022
 	local out_dir="${1:-${HAYATO_STAGE:-$WORK_DIR/hayato-stage}}"
@@ -266,13 +290,7 @@ package_device_deb() {
 		install -m 0644 "$DEVICE_DIR/modules-initfs" \
 			"$pkg_dir/usr/share/hayato/devices/$DEVICE/modules-initfs"
 	fi
-	if [ -d "$DEVICE_DIR/files" ]; then
-		for entry in "$DEVICE_DIR/files"/*; do
-			[ -e "$entry" ] || continue
-			[ "$(basename "$entry")" = ".keep" ] && continue
-			cp -a "$entry" "$pkg_dir/"
-		done
-	fi
+	stage_device_files "$pkg_dir"
 	chmod -R go-w "$pkg_dir"
 
 	size="$(du -sk --exclude=DEBIAN "$pkg_dir" | cut -f1)"
@@ -281,7 +299,7 @@ package_device_deb() {
 	# dpkg-deb (unlike debhelper) does not create conffiles: declare every
 	# regular file the board overlay ships under /etc so an upgrade never
 	# silently overwrites a user's edit. Generated /etc/hayato/* stays out.
-	if [ -d "$DEVICE_DIR/files/etc" ]; then
+	if [ -d "$pkg_dir/etc" ]; then
 		(cd "$pkg_dir" && find etc -type f ! -path 'etc/hayato/*' | sort | sed 's|^|/|') \
 			>"$pkg_dir/DEBIAN/conffiles"
 		[ -s "$pkg_dir/DEBIAN/conffiles" ] || rm -f "$pkg_dir/DEBIAN/conffiles"

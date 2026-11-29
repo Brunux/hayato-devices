@@ -214,4 +214,36 @@ fi
 	assert_eq "9.8.7" "$(resolve_hayato_version)" "devices/VERSION is the standalone source"
 )
 
+# --- shared overlay: _common first, board files win, no-common opts out -----
+(
+	mkdir -p "$DEVICES_DIR/_common/files/etc" "$DEVICES_DIR/ov/files/etc"
+	printf 'arm64-mainline\n' >"$DEVICES_DIR/ov/kernel"
+	printf 'deviceinfo_codename="ov"\ndeviceinfo_arch="aarch64"\ndeviceinfo_boot_type="extlinux"\n' >"$DEVICES_DIR/ov/deviceinfo"
+	printf 'common-a\n' >"$DEVICES_DIR/_common/files/etc/a.conf"
+	printf 'common-b\n' >"$DEVICES_DIR/_common/files/etc/b.conf"
+	printf 'common-c\n' >"$DEVICES_DIR/_common/files/etc/c.conf"
+	printf 'board-b\n' >"$DEVICES_DIR/ov/files/etc/b.conf"
+	printf 'etc/c.conf\n' >"$DEVICES_DIR/ov/no-common"
+	load_device_context ov
+	OUT="$TMP/ov-stage"
+	stage_device_files "$OUT"
+	assert_eq "common-a" "$(cat "$OUT/etc/a.conf")" "a shared file is staged"
+	assert_eq "board-b" "$(cat "$OUT/etc/b.conf")" "a board file overrides the shared one"
+	assert_false "no-common drops a shared file" test -e "$OUT/etc/c.conf"
+)
+
+# --- the shared hayato-irq-balance routes per the board table ----------------
+(
+	P="$TMP/fakeproc"
+	mkdir -p "$P/irq/10" "$P/irq/11" "$P/irq/12" "$P/irq/13"
+	printf ' 10: 1 11f70000.mmc\n 11: 1 xhci-hcd:usb1\n 12: 1 xhci-hcd:usb3\n 13: 1 11f700000mmc\n' >"$P/interrupts"
+	for i in 10 11 12 13; do printf '0\n' >"$P/irq/$i/smp_affinity_list"; done
+	printf '# t\n11f70000.mmc 2\n~^xhci-hcd:usb 4\n' >"$TMP/irq.conf"
+	HAYATO_PROC="$P" HAYATO_IRQ_BALANCE_CONF="$TMP/irq.conf" sh "$ROOT/devices/_common/files/usr/local/sbin/hayato-irq-balance"
+	assert_eq "2" "$(cat "$P/irq/10/smp_affinity_list")" "irq-balance routes the named IRQ"
+	assert_eq "4" "$(cat "$P/irq/11/smp_affinity_list")" "irq-balance routes the first regex match"
+	assert_eq "4" "$(cat "$P/irq/12/smp_affinity_list")" "irq-balance routes every regex match"
+	assert_eq "0" "$(cat "$P/irq/13/smp_affinity_list")" "a plain name is an exact match, dots included"
+)
+
 finish

@@ -103,6 +103,13 @@ log "Checking device definitions"
 for dev_dir in "$DEVICES_DIR"/*; do
 	[ -d "$dev_dir" ] || continue
 	dev="$(basename "$dev_dir")"
+	if [ "$dev" = "_common" ]; then
+		while IFS= read -r binf; do
+			[ -x "$binf" ] || err "_common: overlay binary not executable: ${binf#"$DEVICES_REPO/"}"
+		done < <(find "$dev_dir/files/usr/local" "$dev_dir/files/usr/lib/systemd/system-sleep" -type f 2>/dev/null || true)
+		pass "device _common overlay checked"
+		continue
+	fi
 	if [ "$dev" = "_template" ]; then
 		[ -f "$dev_dir/deviceinfo" ] && [ -f "$dev_dir/kernel" ] && [ -f "$dev_dir/check-device.sh" ] ||
 			err "_template is incomplete"
@@ -143,6 +150,12 @@ for dev_dir in "$DEVICES_DIR"/*; do
 		while IFS= read -r binf; do
 			[ -x "$binf" ] || err "$dev: system-sleep hook not executable: ${binf#"$DEVICES_REPO/"}"
 		done < <(find "$dev_dir/files/usr/lib/systemd/system-sleep" -type f 2>/dev/null || true)
+	fi
+	if [ -f "$dev_dir/no-common" ]; then
+		while read -r skip; do
+			case "$skip" in '' | '#'*) continue ;; esac
+			[ -e "$DEVICES_DIR/_common/files/$skip" ] || err "$dev: no-common lists '$skip', which _common does not ship"
+		done <"$dev_dir/no-common"
 	fi
 	pass "device $dev validated ($KERNEL_FLAVOR $KERNEL_VERSION, $ARCH, mode=$KERNEL_CONFIG_MODE)"
 done

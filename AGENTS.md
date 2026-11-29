@@ -58,6 +58,14 @@ a board. Prose may say "the Hayato Chromebook" for the hardware and "Hayato" for
   `mt8192-asurada-external-display.patch`. Unverified fix (needs a kernel build and hardware): do not hold
   reset low in `pinctrl-0`, or add a power-up delay as ChromeOS does; then confirm `dmesg` has no
   `anx7625_reg_write` errors and `card*-DP-1` still appears.
+- **Shared overlay** (`devices/_common/files/`, B-011): files common to two or more boards (today the
+  `hayato-irq-balance` script + unit, driven by each board's `files/etc/hayato/irq-balance.conf` table) live
+  there. `stage_device_files DEST` (lib-devices.sh, used by `package_device_deb`) copies `_common` first and
+  the board's `files/` over it, so board files win; a board drops a shared file by listing its path relative
+  to `files/` in `devices/<board>/no-common`. Board-specific data (keyd `[ids]`, IRQ tables) stays per board.
+  hayato-core must stage via `stage_device_files` instead of copying `$DEVICE_DIR/files`.
+- **MT8186/corsola patches are kept on purpose**: the five `mt8186-*` patches are reserved for a future
+  `google-corsola` board (no board ships them yet); re-resolve them on every kernel rebase.
 - **keyd `[ids]` hashes** in `google-asurada/files/etc/keyd/default.conf` change with the kernel: re-validate
   them (`check-device.sh` asserts `cros_ec_buttons` keeps its switch events) on every kernel bump.
 - **Device deb**: `package_device_deb` declares every `/etc` overlay file as a conffile, derives `Depends:`
@@ -91,7 +99,8 @@ See [`PORTING-PMOS-NURA.md`](PORTING-PMOS-NURA.md) for the complete postmarketOS
 4. Add early boot modules to `modules-initfs`, cmdline flags to `kernel-cmdline.conf`, and firmware /
    boot packages to `packages.list`.
 5. Place any board-only udev rules, systemd services, keyd maps, ALSA UCM configs, or resume hooks
-   under `devices/<codename>/files/` matching target `/` paths. Do **not** push hardware workarounds
+   under `devices/<codename>/files/` matching target `/` paths (generic quirks shared with another board go
+   in `devices/_common/files/`; opt out of one with `devices/<codename>/no-common`). Do **not** push hardware workarounds
    into `hayato-desktop` or `hayato-core`.
 6. Write hardware verification checks in `devices/<codename>/check-device.sh` (`chmod +x`), using
    the helper API (`section`, `ok`, `warn`, `fail`, `skip`, `info`, `have`, `asroot`, `check_svc`)
