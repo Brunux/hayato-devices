@@ -1,0 +1,22 @@
+#!/bin/sh
+# Restore the ANX7625 Type-C crosspoint after a resume.
+#
+# The bridge is re-initialised on the way back from sleep, which resets the
+# crosspoint to its power-on default; the EC re-detects the partner without
+# re-adding the alt-mode device the udev rule matches. This is a board hardware
+# reset, so it runs here as root, for every suspend path (greeter, VT, no
+# swayidle), and not from a user idle chain. The link retrain stays in
+# /usr/local/bin/hayato-dp-resume because it needs the sway session.
+[ "$1" = post ] || exit 0
+[ -x /usr/local/sbin/hayato-dp-mux ] || exit 0
+for d in /sys/class/typec/port*-partner/*/; do
+	[ -r "$d/active" ] || continue
+	[ "$(cat "$d/active" 2>/dev/null)" = yes ] || continue
+	[ "$(cat "$d/svid" 2>/dev/null)" = ff01 ] || continue
+	alt=${d%/}
+	alt=${alt##*/}
+	/usr/local/sbin/hayato-dp-mux "$alt" 2>/dev/null ||
+		logger -t hayato-dp-mux "could not set the crosspoint for $alt after resume" 2>/dev/null || true
+	break
+done
+exit 0

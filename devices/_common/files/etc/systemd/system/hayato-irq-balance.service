@@ -1,5 +1,5 @@
 [Unit]
-Description=Balance storage IRQs away from CPU0 on MT8192
+Description=Balance storage IRQs away from CPU0 (board table: /etc/hayato/irq-balance.conf)
 After=local-fs.target
 
 [Service]

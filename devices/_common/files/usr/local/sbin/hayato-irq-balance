@@ -1,0 +1,22 @@
+#!/bin/sh
+# Balance storage IRQs away from CPU0 (ChromeOS EC input core).
+# The touchpad's hid-over-i2c interrupt is handled on CPU0; a storage interrupt
+# storm on the same core is what makes it lag. The board supplies the table in
+# /etc/hayato/irq-balance.conf: one "<irq-name> <cpu>" per line, where a name
+# starting with "~" is an awk regex matched against the last /proc/interrupts
+# column (every match is routed) and a plain name must match it exactly.
+proc=${HAYATO_PROC:-/proc}
+conf=${HAYATO_IRQ_BALANCE_CONF:-/etc/hayato/irq-balance.conf}
+[ -r "$conf" ] || exit 0
+while read -r name cpu; do
+	case "$name" in '' | '#'*) continue ;; esac
+	[ -n "$cpu" ] || continue
+	case "$name" in
+		'~'*) pat=${name#'~'}; first=0 ;;
+		*) pat="^$(printf '%s' "$name" | sed 's/[.]/\\./g')\$"; first=1 ;;
+	esac
+	for irq in $(awk -v pat="$pat" -v first="$first" '$NF ~ pat {print $1; if (first) exit}' "$proc"/interrupts 2>/dev/null | tr -d ':'); do
+		[ -w "$proc/irq/$irq/smp_affinity_list" ] && echo "$cpu" >"$proc/irq/$irq/smp_affinity_list" 2>/dev/null || true
+	done
+done <"$conf"
+exit 0

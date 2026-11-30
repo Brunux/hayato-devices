@@ -158,6 +158,8 @@ printf 'nvme\n' >"$DEVICES_DIR/board-pkg/modules-initfs"
 printf '#!/bin/bash\ntrue\n' >"$DEVICES_DIR/board-pkg/check-device.sh"
 chmod 0755 "$DEVICES_DIR/board-pkg/check-device.sh"
 printf '# rule\n' >"$DEVICES_DIR/board-pkg/files/etc/udev/rules.d/99-test.rules"
+printf '# keymap\n' >"$DEVICES_DIR/board-pkg/files/etc/keyd.conf"
+printf '# packages\nkeyd\ni2c-tools\nfirmware-misc-nonfree\ncgpt\n' >"$DEVICES_DIR/board-pkg/packages.list"
 
 if command -v dpkg-deb >/dev/null 2>&1; then
 	(
@@ -184,7 +186,64 @@ if command -v dpkg-deb >/dev/null 2>&1; then
 		assert_false "kernel .deb strips host build symlink" bash -c "dpkg-deb -c '$kdeb' | grep -q '/lib/modules/$KERNEL_RELEASE/build'"
 		assert_contains "$(dpkg-deb -c "$ddeb")" "./etc/hayato/deviceinfo" "device .deb ships /etc/hayato/deviceinfo"
 		assert_contains "$(dpkg-deb -c "$ddeb")" "./usr/libexec/hayato/check/20-device.sh" "device .deb ships 20-device.sh"
+		_ctl="$(mktemp -d)"
+		rm -rf "$_ctl"; dpkg-deb -e "$ddeb" "$_ctl"
+		assert_contains "$(cat "$_ctl/conffiles")" "/etc/udev/rules.d/99-test.rules" "device .deb declares /etc overlay files as conffiles"
+		assert_contains "$(cat "$_ctl/conffiles")" "/etc/keyd.conf" "device .deb declares keyd map as conffile"
+		assert_false "device .deb does not declare /etc/hayato/* as conffiles" grep -q '/etc/hayato/' "$_ctl/conffiles"
+		assert_contains "$(grep '^Depends:' "$_ctl/control")" "keyd" "device .deb depends on keyd"
+		assert_contains "$(grep '^Depends:' "$_ctl/control")" "i2c-tools" "device .deb depends on i2c-tools"
+		assert_false "device .deb does not depend on image-build tools" bash -c "grep '^Depends:' '$_ctl/control' | grep -q cgpt"
+		assert_true "device .deb ships a postrm" test -x "$_ctl/postrm"
+		assert_contains "$(cat "$_ctl/postinst")" "try-restart keyd" "postinst restarts keyd"
+		assert_contains "$(cat "$_ctl/postinst")" "update-initramfs -u" "postinst refreshes the initramfs"
+		sh -n "$_ctl/postinst" && sh -n "$_ctl/postrm"
+		assert_eq 0 "$?" "maintainer scripts are valid sh"
+		rm -rf "$_ctl"
 	)
 fi
+
+# --- the Hayato version must resolve or fail, never fall back silently ------
+(
+	unset HAYATO_VERSION HAYATO_ROOT_DIR HAYATO_CORE_DIR
+	DEVICES_REPO="$TMP/nowhere/devices"
+	mkdir -p "$DEVICES_REPO"
+	out="$(resolve_hayato_version 2>&1)"
+	assert_ne 0 "$?" "a missing VERSION fails instead of stamping a stale version"
+	printf '9.8.7\n' >"$DEVICES_REPO/VERSION"
+	assert_eq "9.8.7" "$(resolve_hayato_version)" "devices/VERSION is the standalone source"
+)
+
+# --- shared overlay: _common first, board files win, no-common opts out -----
+(
+	mkdir -p "$DEVICES_DIR/_common/files/etc" "$DEVICES_DIR/ov/files/etc"
+	printf 'arm64-mainline\n' >"$DEVICES_DIR/ov/kernel"
+	printf 'deviceinfo_codename="ov"\ndeviceinfo_arch="aarch64"\ndeviceinfo_boot_type="extlinux"\n' >"$DEVICES_DIR/ov/deviceinfo"
+	printf 'common-a\n' >"$DEVICES_DIR/_common/files/etc/a.conf"
+	printf 'common-b\n' >"$DEVICES_DIR/_common/files/etc/b.conf"
+	printf 'common-c\n' >"$DEVICES_DIR/_common/files/etc/c.conf"
+	printf 'board-b\n' >"$DEVICES_DIR/ov/files/etc/b.conf"
+	printf 'etc/c.conf\n' >"$DEVICES_DIR/ov/no-common"
+	load_device_context ov
+	OUT="$TMP/ov-stage"
+	stage_device_files "$OUT"
+	assert_eq "common-a" "$(cat "$OUT/etc/a.conf")" "a shared file is staged"
+	assert_eq "board-b" "$(cat "$OUT/etc/b.conf")" "a board file overrides the shared one"
+	assert_false "no-common drops a shared file" test -e "$OUT/etc/c.conf"
+)
+
+# --- the shared hayato-irq-balance routes per the board table ----------------
+(
+	P="$TMP/fakeproc"
+	mkdir -p "$P/irq/10" "$P/irq/11" "$P/irq/12" "$P/irq/13"
+	printf ' 10: 1 11f70000.mmc\n 11: 1 xhci-hcd:usb1\n 12: 1 xhci-hcd:usb3\n 13: 1 11f700000mmc\n' >"$P/interrupts"
+	for i in 10 11 12 13; do printf '0\n' >"$P/irq/$i/smp_affinity_list"; done
+	printf '# t\n11f70000.mmc 2\n~^xhci-hcd:usb 4\n' >"$TMP/irq.conf"
+	HAYATO_PROC="$P" HAYATO_IRQ_BALANCE_CONF="$TMP/irq.conf" sh "$ROOT/devices/_common/files/usr/local/sbin/hayato-irq-balance"
+	assert_eq "2" "$(cat "$P/irq/10/smp_affinity_list")" "irq-balance routes the named IRQ"
+	assert_eq "4" "$(cat "$P/irq/11/smp_affinity_list")" "irq-balance routes the first regex match"
+	assert_eq "4" "$(cat "$P/irq/12/smp_affinity_list")" "irq-balance routes every regex match"
+	assert_eq "0" "$(cat "$P/irq/13/smp_affinity_list")" "a plain name is an exact match, dots included"
+)
 
 finish

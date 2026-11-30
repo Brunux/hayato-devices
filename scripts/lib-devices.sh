@@ -121,14 +121,15 @@ resolve_hayato_version() {
 		"${HAYATO_CORE_DIR:-}/VERSION" \
 		"$DEVICES_REPO/../VERSION" \
 		"$DEVICES_REPO/../core/VERSION" \
-		"$DEVICES_REPO/../hayato-core/VERSION"; do
+		"$DEVICES_REPO/../hayato-core/VERSION" \
+		"$DEVICES_REPO/VERSION"; do
 		if [ -n "$vfile" ] && [ -f "$vfile" ]; then
 			tr -d ' \t\r\n' <"$vfile"
 			printf '\n'
 			return 0
 		fi
 	done
-	printf '0.6.0\n'
+	die "cannot resolve the Hayato version: set HAYATO_VERSION or provide a VERSION file"
 }
 
 resolve_deb_arch() {
@@ -150,7 +151,7 @@ package_kernel_deb() {
 		die "package_kernel_deb: missing $stage_dir/lib/modules/$KERNEL_RELEASE"
 
 	local hayato_ver deb_arch pkg_name pkg_ver pkg_dir size deb_file
-	hayato_ver="$(resolve_hayato_version)"
+	hayato_ver="$(resolve_hayato_version)" || exit 1
 	deb_arch="$(resolve_deb_arch)"
 	pkg_name="linux-image-hayato-${KERNEL_FLAVOR}"
 	pkg_ver="${KERNEL_VERSION}+hayato${hayato_ver}-1hayato1"
@@ -181,6 +182,7 @@ package_kernel_deb() {
 
 	size="$(du -sk --exclude=DEBIAN "$pkg_dir" | cut -f1)"
 	mkdir -p "$pkg_dir/DEBIAN" "$out_dir"
+
 	cat >"$pkg_dir/DEBIAN/control" <<EOF
 Package: $pkg_name
 Version: $pkg_ver
@@ -231,6 +233,30 @@ EOF
 	log "Packaged kernel -> $deb_file"
 }
 
+# stage_device_files DEST: lay the shared overlay (devices/_common/files) and
+# then the board's own files/ into DEST, board files winning. A board opts out
+# of shared files by listing their paths (relative to files/, one per line) in
+# devices/<board>/no-common. hayato-core calls this instead of copying
+# $DEVICE_DIR/files directly.
+stage_device_files() {
+	local dest="$1" common="$DEVICES_DIR/_common/files" skip
+	[ -n "${DEVICE_DIR:-}" ] || die "stage_device_files: DEVICE_DIR is not loaded"
+	mkdir -p "$dest"
+	if [ -d "$common" ]; then
+		cp -a "$common/." "$dest/"
+		if [ -f "$DEVICE_DIR/no-common" ]; then
+			while read -r skip; do
+				case "$skip" in '' | '#'*) continue ;; /* | *..*) die "no-common: bad path '$skip'" ;; esac
+				rm -rf "${dest:?}/$skip"
+			done <"$DEVICE_DIR/no-common"
+		fi
+	fi
+	if [ -d "$DEVICE_DIR/files" ]; then
+		cp -a "$DEVICE_DIR/files/." "$dest/"
+		rm -f "$dest/.keep"
+	fi
+}
+
 package_device_deb() {
 	umask 022
 	local out_dir="${1:-${HAYATO_STAGE:-$WORK_DIR/hayato-stage}}"
@@ -238,7 +264,7 @@ package_device_deb() {
 		die "package_device_deb: DEVICE_DIR is not loaded"
 
 	local hayato_ver deb_arch pkg_name pkg_ver pkg_dir size deb_file
-	hayato_ver="$(resolve_hayato_version)"
+	hayato_ver="$(resolve_hayato_version)" || exit 1
 	deb_arch="$(resolve_deb_arch)"
 	pkg_name="hayato-device-${DEVICE}"
 	pkg_ver="${hayato_ver}-1hayato1"
@@ -264,24 +290,37 @@ package_device_deb() {
 		install -m 0644 "$DEVICE_DIR/modules-initfs" \
 			"$pkg_dir/usr/share/hayato/devices/$DEVICE/modules-initfs"
 	fi
-	if [ -d "$DEVICE_DIR/files" ]; then
-		for entry in "$DEVICE_DIR/files"/*; do
-			[ -e "$entry" ] || continue
-			[ "$(basename "$entry")" = ".keep" ] && continue
-			cp -a "$entry" "$pkg_dir/"
-		done
-	fi
+	stage_device_files "$pkg_dir"
 	chmod -R go-w "$pkg_dir"
 
 	size="$(du -sk --exclude=DEBIAN "$pkg_dir" | cut -f1)"
 	mkdir -p "$pkg_dir/DEBIAN" "$out_dir"
+
+	# dpkg-deb (unlike debhelper) does not create conffiles: declare every
+	# regular file the board overlay ships under /etc so an upgrade never
+	# silently overwrites a user's edit. Generated /etc/hayato/* stays out.
+	if [ -d "$pkg_dir/etc" ]; then
+		(cd "$pkg_dir" && find etc -type f ! -path 'etc/hayato/*' | sort | sed 's|^|/|') \
+			>"$pkg_dir/DEBIAN/conffiles"
+		[ -s "$pkg_dir/DEBIAN/conffiles" ] || rm -f "$pkg_dir/DEBIAN/conffiles"
+	fi
+
+	# Depends: what the overlays need at run time, taken from the board's
+	# packages.list (keyd, i2c-tools and firmware-* only: the boot-chain tools
+	# are image-build concerns).
+	local deps=""
+	if [ -f "$DEVICE_DIR/packages.list" ]; then
+		deps="$(sed 's/#.*//' "$DEVICE_DIR/packages.list" | tr -s ' \t' '\n\n' |
+			grep -E '^(keyd|i2c-tools|firmware-[a-z0-9-]+)$' | sort -u | paste -sd, - | sed 's/,/, /g')"
+	fi
 	cat >"$pkg_dir/DEBIAN/control" <<EOF
 Package: $pkg_name
 Version: $pkg_ver
 Architecture: $deb_arch
 Maintainer: Hayato <maintainers@hayato.org>
 Installed-Size: $size
-Provides: hayato-device
+${deps:+Depends: $deps
+}Provides: hayato-device
 Conflicts: hayato-device
 Replaces: hayato-device
 Section: admin
@@ -296,12 +335,15 @@ EOF
 	cat >"$pkg_dir/DEBIAN/postinst" <<EOF
 #!/bin/sh
 set -e
+_initfs_changed=0
 if [ -f "/usr/share/hayato/devices/$DEVICE/modules-initfs" ]; then
 	mkdir -p /etc/initramfs-tools
 	touch /etc/initramfs-tools/modules
-	grep -v '^[[:space:]]*#' "/usr/share/hayato/devices/$DEVICE/modules-initfs" 2>/dev/null | while read -r _m; do
-		[ -n "\$_m" ] || continue
-		grep -qxF "\$_m" /etc/initramfs-tools/modules 2>/dev/null || printf '%s\n' "\$_m" >>/etc/initramfs-tools/modules
+	for _m in \$(grep -v '^[[:space:]]*#' "/usr/share/hayato/devices/$DEVICE/modules-initfs" 2>/dev/null); do
+		if ! grep -qxF "\$_m" /etc/initramfs-tools/modules 2>/dev/null; then
+			printf '%s\n' "\$_m" >>/etc/initramfs-tools/modules
+			_initfs_changed=1
+		fi
 	done
 fi
 _root_id="\$(stat -Lc %d:%i / 2>/dev/null || true)"
@@ -312,10 +354,37 @@ if [ -n "\$_root_id" ] && [ -n "\$_pid1_id" ] && [ "\$_root_id" = "\$_pid1_id" ]
 	if [ -x /usr/local/sbin/hayato-irq-balance ]; then
 		/usr/local/sbin/hayato-irq-balance >/dev/null 2>&1 || true
 	fi
+	# keyd reads its config only at start: apply an upgraded keymap now.
+	if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet keyd 2>/dev/null; then
+		systemctl try-restart keyd 2>/dev/null || true
+	fi
+	if [ "\$_initfs_changed" = 1 ] && command -v update-initramfs >/dev/null 2>&1; then
+		update-initramfs -u 2>/dev/null || true
+	fi
 fi
 exit 0
 EOF
 	chmod 0755 "$pkg_dir/DEBIAN/postinst"
+
+	# Undo the /etc/initramfs-tools/modules lines on removal (not on upgrade).
+	cat >"$pkg_dir/DEBIAN/postrm" <<EOF
+#!/bin/sh
+set -e
+case "\$1" in
+	remove|purge)
+		_list="/usr/share/hayato/devices/$DEVICE/modules-initfs"
+		if [ -f "\$_list" ] && [ -f /etc/initramfs-tools/modules ]; then
+			for _m in \$(grep -v '^[[:space:]]*#' "\$_list" 2>/dev/null); do
+				grep -vxF "\$_m" /etc/initramfs-tools/modules >/etc/initramfs-tools/modules.hayato || true
+				cat /etc/initramfs-tools/modules.hayato >/etc/initramfs-tools/modules
+				rm -f /etc/initramfs-tools/modules.hayato
+			done
+		fi
+		;;
+esac
+exit 0
+EOF
+	chmod 0755 "$pkg_dir/DEBIAN/postrm"
 	chmod -R go-w "$pkg_dir"
 
 	rm -f "$out_dir/${pkg_name}"_*.deb

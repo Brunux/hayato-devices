@@ -125,9 +125,14 @@ for _alt in /sys/class/typec/port*-partner/port*-partner.*/; do
 done
 
 _dpr=""
-for _cand in /usr/local/bin/hayato-dp-resume "$HOME/.config/bin/hayato-dp-resume"; do
+for _cand in /usr/local/bin/hayato-dp-resume; do
 	[ -x "$_cand" ] && _dpr="$_cand" && break
 done
+if [ -x /usr/lib/systemd/system-sleep/hayato-dp-mux ]; then
+	ok "system-sleep hook restores the Type-C crosspoint after resume"
+else
+	fail "/usr/lib/systemd/system-sleep/hayato-dp-mux is missing: the crosspoint is not restored when no sway session resumes"
+fi
 if [ -n "$_dpr" ]; then
 	ok "hayato-dp-resume is executable ($_dpr)"
 	if grep -qs 'resolution' "$_dpr"; then
@@ -153,6 +158,18 @@ if have keyd || have keyd.rvaiya; then
 		ok "keyd maps Alt+Search to F20"
 	else
 		fail "/etc/keyd/default.conf does not map leftmeta = f20: holding Alt and tapping Search does nothing"
+	fi
+	# The [ids] exclusions are hashes that change with the kernel: if they stop
+	# matching, keyd grabs cros_ec_buttons and drops the lid and tablet-mode
+	# switch events. Re-validate them after every kernel bump.
+	if [ -r /proc/bus/input/devices ]; then
+		if awk 'BEGIN{RS="";FS="\n"} /cros_ec_buttons/ {f=1} END{exit !f}' /proc/bus/input/devices 2>/dev/null; then
+			if awk 'BEGIN{RS="";FS="\n"} /cros_ec_buttons/ && /B: SW=/ {f=1} END{exit !f}' /proc/bus/input/devices 2>/dev/null; then
+				ok "cros_ec_buttons still reports its lid/tablet switch (keyd [ids] hashes hold)"
+			else
+				fail "cros_ec_buttons reports no switch (SW=): the keyd [ids] hashes are stale (re-validate after a kernel bump)"
+			fi
+		fi
 	fi
 	if [ "${PRIV:-no}" = yes ]; then
 		_match="$(asroot journalctl -u keyd -b --no-pager 2>/dev/null | grep 'DEVICE: match' | tail -1 || true)"
@@ -196,26 +213,33 @@ if [ -r /sys/block/mmcblk0/queue/scheduler ]; then
 	esac
 fi
 
-_mmc_irq=$(awk '$NF == "11f70000.mmc" {print $1; exit}' /proc/interrupts 2>/dev/null | tr -d ':')
-if [ -n "$_mmc_irq" ] && [ -r "/proc/irq/$_mmc_irq/smp_affinity_list" ]; then
-	_aff=$(cat "/proc/irq/$_mmc_irq/smp_affinity_list" 2>/dev/null)
-	case "$_aff" in
-		0|0-*) warn "microSD IRQ $_mmc_irq affinity is $_aff (storage traffic will starve CPU0 input processing)" ;;
-		*) ok "microSD IRQ $_mmc_irq routed to CPU $_aff (CPU0 input handling protected)" ;;
-	esac
+if [ -f /etc/systemd/system/hayato-irq-balance.service ] || systemctl list-unit-files hayato-irq-balance.service >/dev/null 2>&1; then
+	check_svc hayato-irq-balance
+else
+	fail "hayato-irq-balance.service is not installed: storage IRQs stay on CPU0 and the touchpad lags"
 fi
 
-# The USB controller is the other storage interrupt that lands on CPU0 by
-# default; a profile restore or a big copy from a stick is exactly the load
-# that made the touchpad lag.
-_usb_irq=$(awk '$NF ~ /^xhci-hcd:usb/ {print $1; exit}' /proc/interrupts 2>/dev/null | tr -d ':')
-if [ -n "$_usb_irq" ] && [ -r "/proc/irq/$_usb_irq/smp_affinity_list" ]; then
-	_aff=$(cat "/proc/irq/$_usb_irq/smp_affinity_list" 2>/dev/null)
-	case "$_aff" in
-		0|0-*) warn "USB IRQ $_usb_irq affinity is $_aff (a drive read will starve CPU0 input processing)" ;;
-		*) ok "USB IRQ $_usb_irq routed to CPU $_aff (CPU0 input handling protected)" ;;
-	esac
-fi
+# hayato-irq-balance routes the eMMC (11f60000, root device), the microSD slot
+# (11f70000) and every xhci controller; each group is asserted on its own so
+# an idle SD slot cannot hide an unrouted eMMC.
+_irq_group() {
+	_label="$1"
+	_pat="$2"
+	_found=0
+	for _irq in $(awk -v pat="$_pat" '$NF ~ pat {print $1}' /proc/interrupts 2>/dev/null | tr -d ':'); do
+		[ -r "/proc/irq/$_irq/smp_affinity_list" ] || continue
+		_found=1
+		_aff=$(cat "/proc/irq/$_irq/smp_affinity_list" 2>/dev/null)
+		case "$_aff" in
+			0|0-*) fail "$_label IRQ $_irq affinity is $_aff (storage/USB traffic will starve CPU0 input processing)" ;;
+			*) ok "$_label IRQ $_irq routed to CPU $_aff (CPU0 input handling protected)" ;;
+		esac
+	done
+	[ "$_found" = 1 ] || warn "no $_label IRQ found in /proc/interrupts"
+}
+_irq_group "eMMC (11f60000.mmc)" '^11f60000\\.mmc$'
+_irq_group "microSD (11f70000.mmc)" '^11f70000\\.mmc$'
+_irq_group "USB xhci" '^xhci-hcd:usb'
 
 # ---------------------------------------------------------------------------
 section "Device: google-asurada Kernel Optimizations"
@@ -237,7 +261,7 @@ else
 	fail "no /sys/kernel/mm/lru_gen: mediatek-mt81 was built without CONFIG_LRU_GEN"
 fi
 
-_kcfg="$(ls -1 /boot/config-* 2>/dev/null | head -1)"
+_kcfg="/boot/config-$(uname -r)"
 if [ -r "$_kcfg" ]; then
 	_missing_cfg=""
 	[ -n "$(grep -x 'CONFIG_HZ=1000' "$_kcfg" 2>/dev/null)" ] || _missing_cfg="$_missing_cfg HZ=1000"
@@ -245,6 +269,15 @@ if [ -r "$_kcfg" ]; then
 	[ -n "$(grep -x 'CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL=y' "$_kcfg" 2>/dev/null)" ] || _missing_cfg="$_missing_cfg governor=schedutil"
 	[ -z "$_missing_cfg" ] && ok "Hayato kernel config carries tuning ($(basename "$_kcfg"))" ||
 		fail "Hayato kernel config lacks:$_missing_cfg"
+	grep -qx 'CONFIG_TRANSPARENT_HUGEPAGE_MADVISE=y' "$_kcfg" 2>/dev/null ||
+		warn "$_kcfg does not default THP to madvise (only the kernel command line compensates)"
 else
-	skip "no /boot/config-* to verify Hayato kernel options"
+	skip "no $_kcfg to verify the running kernel's Hayato options"
+fi
+
+if [ -r /sys/kernel/mm/transparent_hugepage/enabled ]; then
+	case "$(cat /sys/kernel/mm/transparent_hugepage/enabled 2>/dev/null)" in
+		*'[madvise]'*) ok "transparent hugepages: madvise" ;;
+		*) warn "transparent hugepages are not [madvise]: $(cat /sys/kernel/mm/transparent_hugepage/enabled) (compaction stalls on a 4 GB zram device)" ;;
+	esac
 fi

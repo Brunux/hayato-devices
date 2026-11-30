@@ -52,10 +52,10 @@ done
 # 2. The crosspoint, through the same helper udev uses.  Only root writes i2c-7,
 #    and this image's default account has passwordless sudo; without it the
 #    second half would retrain a link that still points the wrong way.
-if ! sudo -n /usr/local/sbin/hayato-dp-mux "$alt" 2>/dev/null; then
-	log "could not set the crosspoint for $alt"
-	exit 0
-fi
+# The system-sleep hook (/usr/lib/systemd/system-sleep/hayato-dp-mux) already
+# wrote it as root; this is a best-effort repeat for sessions resumed without it.
+sudo -n /usr/local/sbin/hayato-dp-mux "$alt" 2>/dev/null ||
+	log "crosspoint not rewritten for $alt (sudo -n unavailable; system-sleep hook is the primary path)"
 
 command -v swaymsg >/dev/null 2>&1 || exit 0
 

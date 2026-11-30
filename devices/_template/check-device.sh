@@ -8,3 +8,10 @@ if [ -r /sys/firmware/devicetree/base/model ]; then
 elif [ -d /sys/firmware/efi ]; then
 	ok "UEFI firmware present"
 fi
+
+# A board check must be able to fail. Replace this with a real hardware witness.
+if [ -r /sys/firmware/devicetree/base/model ] || [ -d /sys/firmware/efi ]; then
+	ok "firmware description present"
+else
+	fail "neither a device tree nor UEFI firmware is visible: wrong board or kernel"
+fi
