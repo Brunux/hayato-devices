@@ -10,7 +10,18 @@ NoNewPrivileges=yes
 ProtectHome=yes
 PrivateTmp=yes
 PrivateNetwork=yes
+ProtectSystem=strict
+# Writes /proc/irq/*/smp_affinity_list, so ProtectKernelTunables must stay off.
+ProtectKernelTunables=no
 ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
 
 [Install]
 WantedBy=multi-user.target

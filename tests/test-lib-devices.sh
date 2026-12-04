@@ -149,7 +149,7 @@ printf 'deviceinfo_codename="board-default"\ndeviceinfo_arch="aarch64"\n' \
 )
 
 # --- package_kernel_deb and package_device_deb build valid .deb archives ---
-mkdir -p "$DEVICES_DIR/board-pkg/files/etc/udev/rules.d"
+mkdir -p "$DEVICES_DIR/board-pkg/files/etc/udev/rules.d" "$DEVICES_DIR/board-pkg/files/etc/systemd/system"
 printf 'arm64-mainline\n' >"$DEVICES_DIR/board-pkg/kernel"
 printf 'deviceinfo_codename="board-pkg"\ndeviceinfo_arch="aarch64"\ndeviceinfo_boot_type="depthcharge"\n' \
 	>"$DEVICES_DIR/board-pkg/deviceinfo"
@@ -159,6 +159,7 @@ printf '#!/bin/bash\ntrue\n' >"$DEVICES_DIR/board-pkg/check-device.sh"
 chmod 0755 "$DEVICES_DIR/board-pkg/check-device.sh"
 printf '# rule\n' >"$DEVICES_DIR/board-pkg/files/etc/udev/rules.d/99-test.rules"
 printf '# keymap\n' >"$DEVICES_DIR/board-pkg/files/etc/keyd.conf"
+ln -sfn /dev/null "$DEVICES_DIR/board-pkg/files/etc/systemd/system/serial-getty@ttyS0.service"
 printf '# packages\nkeyd\ni2c-tools\nfirmware-misc-nonfree\ncgpt\n' >"$DEVICES_DIR/board-pkg/packages.list"
 
 if command -v dpkg-deb >/dev/null 2>&1; then
@@ -191,6 +192,8 @@ if command -v dpkg-deb >/dev/null 2>&1; then
 		assert_contains "$(cat "$_ctl/conffiles")" "/etc/udev/rules.d/99-test.rules" "device .deb declares /etc overlay files as conffiles"
 		assert_contains "$(cat "$_ctl/conffiles")" "/etc/keyd.conf" "device .deb declares keyd map as conffile"
 		assert_false "device .deb does not declare /etc/hayato/* as conffiles" grep -q '/etc/hayato/' "$_ctl/conffiles"
+		assert_false "device .deb does not declare masked unit symlinks as conffiles" grep -q 'serial-getty' "$_ctl/conffiles"
+		assert_contains "$(dpkg-deb -c "$ddeb")" "./etc/systemd/system/serial-getty@ttyS0.service -> /dev/null" "device .deb preserves /dev/null mask symlinks"
 		assert_contains "$(grep '^Depends:' "$_ctl/control")" "keyd" "device .deb depends on keyd"
 		assert_contains "$(grep '^Depends:' "$_ctl/control")" "i2c-tools" "device .deb depends on i2c-tools"
 		assert_false "device .deb does not depend on image-build tools" bash -c "grep '^Depends:' '$_ctl/control' | grep -q cgpt"

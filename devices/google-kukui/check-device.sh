@@ -183,3 +183,10 @@ if [ "$_gov" = "schedutil" ]; then
 elif [ -n "$_gov" ]; then
 	warn "CPU governor is '$_gov' (expected schedutil)"
 fi
+
+if have systemctl; then
+	case "$(systemctl is-enabled serial-getty@ttyS0.service 2>/dev/null || true)" in
+		masked) ok "serial-getty@ttyS0.service is masked (no exposed UART)" ;;
+		*) warn "serial-getty@ttyS0.service is not masked (DT stdout-path would stall graphical.target)" ;;
+	esac
+fi
