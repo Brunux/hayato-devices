@@ -64,7 +64,7 @@ diff --git a/drivers/power/supply/sbs-battery.c b/drivers/power/supply/sbs-batte
  	if (chip->gpio_detect) {
  		ret = gpiod_get_value_cansleep(chip->gpio_detect);
  		if (ret < 0)
-@@ -1030,6 +1056,15 @@
+@@ -1030,6 +1056,22 @@
  			"%s: property = %d, value = %x\n", __func__,
  			psp, val->intval);
 +		if (psp < BITS_PER_LONG)
@@ -72,6 +72,13 @@ diff --git a/drivers/power/supply/sbs-battery.c b/drivers/power/supply/sbs-batte
  	} else if (!chip->is_present || ret == -EIO) {
 +		if (ret == -EIO && psp < BITS_PER_LONG &&
 +		    psp != POWER_SUPPLY_PROP_CAPACITY &&
++		    psp != POWER_SUPPLY_PROP_STATUS &&
++		    psp != POWER_SUPPLY_PROP_CHARGE_FULL &&
++		    psp != POWER_SUPPLY_PROP_ENERGY_FULL &&
++		    psp != POWER_SUPPLY_PROP_CHARGE_NOW &&
++		    psp != POWER_SUPPLY_PROP_ENERGY_NOW &&
++		    psp != POWER_SUPPLY_PROP_CURRENT_NOW &&
++		    psp != POWER_SUPPLY_PROP_VOLTAGE_NOW &&
 +		    ++chip->eio_count[psp] >= SBS_EIO_LIMIT) {
 +			if (!chip->unsupported)
 +				chip->unsupported_since = jiffies;
