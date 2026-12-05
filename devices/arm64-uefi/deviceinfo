@@ -8,7 +8,7 @@ deviceinfo_codename="arm64-uefi"
 deviceinfo_arch="aarch64"
 
 deviceinfo_boot_type="uefi"
-deviceinfo_boot_size_mib="256"
+deviceinfo_boot_size_mib="512"
 deviceinfo_boot_filesystem="vfat"
 deviceinfo_image_size_mib="8192"
 deviceinfo_dtb=""
