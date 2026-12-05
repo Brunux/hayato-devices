@@ -218,6 +218,11 @@ if [ -f /etc/systemd/system/hayato-irq-balance.service ] || systemctl list-unit-
 else
 	fail "hayato-irq-balance.service is not installed: storage IRQs stay on CPU0 and the touchpad lags"
 fi
+if [ -x /usr/lib/systemd/system-sleep/hayato-irq-balance ]; then
+	ok "system-sleep hook re-applies IRQ affinity after resume"
+else
+	fail "/usr/lib/systemd/system-sleep/hayato-irq-balance is missing or not executable: IRQs fall back to CPU0 after suspend"
+fi
 
 # hayato-irq-balance routes the eMMC (11f60000, root device), the microSD slot
 # (11f70000) and every xhci controller; each group is asserted on its own so
