@@ -16,13 +16,15 @@ a board. Prose may say "the Hayato Chromebook" for the hardware and "Hayato" for
 - **`arm64-mainline`**: Preferred source-built target for custom mainline ARM64 boards needing bespoke config fragments or out-of-tree patches.
   - Never copy a 250 KB full `.config` per new board.
   - Put shared Hayato OS requirements in `kernels/arm64-mainline/base.config` (`HZ_1000`, `PREEMPT`,
-    `LRU_GEN_ENABLED`, `SCHEDUTIL`, `ZRAM`+`LZ4`/`ZSTD`, `KYBER`, `THP=madvise`, `systemd` cgroups/PSI).
+    `LTO_CLANG_THIN`, `ENERGY_MODEL`, `UCLAMP_TASK*`, `SCHED_AUTOGROUP`/`HRTICK`/`CLUSTER`,
+    `CPU_IDLE_GOV_TEO`, `LRU_GEN_ENABLED`/`WALKS_MMU`, `SCHEDUTIL`, `ZRAM`+`LZ4`/`ZSTD`, `KYBER`,
+    `BLK_WBT`/`BLK_WBT_MQ`, `BPF_JIT_ALWAYS_ON`, `THP=madvise`, `systemd` cgroups/PSI; `PM_DEBUG` off).
   - Put SoC/vendor drivers in reusable `kernels/arm64-mainline/fragments/<soc>.config`.
   - List fragment names (without `.config`) in `devices/<board>/kernel-fragments` and optional
     board-specific toggles in `devices/<board>/kernel.config`.
   - `scripts/build-kernel.sh` merges `defconfig` + `base.config` + fragments via
     `scripts/kconfig/merge_config.sh`, then runs `olddefconfig` and checks for config drift.
-- **`mediatek-mt81`**: Custom source config (`7.2.7` + the out-of-tree patches listed in `patches/series`, currently 10, including `mt8183-fix-bluetooth.patch`; THP defaults to `madvise` + strict `HZ=1000` / `MGLRU` / `schedutil` assertions in `check-device.sh`) shared by `google-asurada` (MT8192) and `google-kukui` (MT8183) ChromeOS families.
+- **`mediatek-mt81`**: Custom source config (`7.2.7` + the out-of-tree patches listed in `patches/series`, currently 10, including `mt8183-fix-bluetooth.patch`; Clang ThinLTO, `NR_CPUS=8`, NUMA/ftrace/kprobes/uprobes/BTF/slub-debug/kexec stripped while keeping `FRAME_POINTER`/`KALLSYMS_ALL`/`DEBUG_FS`/`BPF_SYSCALL`, `CPU_IDLE_GOV_TEO`, `ARM_MEDIATEK_CPUFREQ_HW=y`, `ZRAM_DEF_COMP_LZ4` without `ACTIME`, `BLK_WBT`/`BLK_WBT_MQ`, `BPF_JIT_ALWAYS_ON`, THP defaults to `madvise` + strict `HZ=1000` / `MGLRU` / `schedutil` assertions in `check-device.sh`) shared by `google-asurada` (MT8192) and `google-kukui` (MT8183) ChromeOS families. Generic Debian-kernel boards (`arm64-uefi`, `arm64-extlinux`) pass `transparent_hugepage=madvise` via `kernel-cmdline.conf`.
 - **Debian Packaging (`package_kernel_deb` & `package_device_deb` in `scripts/lib-devices.sh`)**:
   Source-built kernels default to `BUILD_DEB=yes` in `scripts/build-kernel.sh`, staging
   `linux-image-hayato-<flavor>_<kver>+hayato<ver>-1hayato1_<arch>.deb` (with DTBs in both `/boot/dtbs/`
@@ -59,10 +61,13 @@ a board. Prose may say "the Hayato Chromebook" for the hardware and "Hayato" for
   reset low in `pinctrl-0`, or add a power-up delay as ChromeOS does; then confirm `dmesg` has no
   `anx7625_reg_write` errors and `card*-DP-1` still appears.
 - **Shared overlay** (`devices/_common/files/`, B-011): files common to two or more boards (today the
-  `hayato-irq-balance` script + unit, driven by each board's `files/etc/hayato/irq-balance.conf` table) live
+  `hayato-irq-balance` script, unit, and `system-sleep/hayato-irq-balance` resume hook driven by each
+  board's `files/etc/hayato/irq-balance.conf` table, plus `keyd.service.d/10-clean-stop.conf` with
+  `SuccessExitStatus=15` so SIGTERM during shutdown does not log a unit failure) live
   there. `stage_device_files DEST` (lib-devices.sh, used by `package_device_deb`) copies `_common` first and
   the board's `files/` over it, so board files win; a board drops a shared file by listing its path relative
-  to `files/` in `devices/<board>/no-common`. Board-specific data (keyd `[ids]`, IRQ tables) stays per board.
+  to `files/` in `devices/<board>/no-common`. Board-specific data (keyd `[ids]`, IRQ tables — keep USB
+  `~^xhci-hcd:usb` on little core `1`, not big cores) stays per board.
   hayato-core must stage via `stage_device_files` instead of copying `$DEVICE_DIR/files`.
 - **MT8186/corsola patches are kept on purpose**: the five `mt8186-*` patches are reserved for a future
   `google-corsola` board (no board ships them yet); re-resolve them on every kernel rebase.

@@ -47,6 +47,11 @@ if systemctl list-unit-files hayato-irq-balance.service >/dev/null 2>&1; then
 else
 	warn "hayato-irq-balance.service is not installed"
 fi
+if [ -x /usr/lib/systemd/system-sleep/hayato-irq-balance ]; then
+	ok "system-sleep hook re-applies IRQ affinity after resume"
+else
+	fail "/usr/lib/systemd/system-sleep/hayato-irq-balance is missing or not executable: IRQs fall back to CPU0 after suspend"
+fi
 
 for _mmc in 11230000.mmc 11240000.mmc; do
 	_irq="$(awk -v dev="$_mmc" '$NF == dev {print $1; exit}' /proc/interrupts 2>/dev/null | tr -d ':')"

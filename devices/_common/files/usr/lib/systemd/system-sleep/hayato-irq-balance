@@ -1,0 +1,9 @@
+#!/bin/sh
+# Re-apply IRQ affinity routing after resume; GIC/controller re-init can reset
+# /proc/irq/*/smp_affinity_list back to CPU0.
+case "$1/$2" in
+	post/*)
+		[ -x /usr/local/sbin/hayato-irq-balance ] && /usr/local/sbin/hayato-irq-balance
+		;;
+esac
+exit 0
