@@ -275,6 +275,13 @@ else
 	skip "no $_kcfg to verify the running kernel's Hayato options"
 fi
 
+if have systemctl; then
+	case "$(systemctl is-enabled serial-getty@ttyS0.service 2>/dev/null || true)" in
+		masked) ok "serial-getty@ttyS0.service is masked (no exposed UART)" ;;
+		*) warn "serial-getty@ttyS0.service is not masked (DT stdout-path would stall graphical.target)" ;;
+	esac
+fi
+
 if [ -r /sys/kernel/mm/transparent_hugepage/enabled ]; then
 	case "$(cat /sys/kernel/mm/transparent_hugepage/enabled 2>/dev/null)" in
 		*'[madvise]'*) ok "transparent hugepages: madvise" ;;

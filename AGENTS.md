@@ -71,7 +71,10 @@ a board. Prose may say "the Hayato Chromebook" for the hardware and "Hayato" for
 - **Device deb**: `package_device_deb` declares every `/etc` overlay file as a conffile, derives `Depends:`
   from `packages.list` (keyd, i2c-tools, firmware-*), restarts keyd and refreshes the initramfs in `postinst`
   and undoes the initramfs module lines in `postrm`. Board hardware resets after resume belong in
-  `files/usr/lib/systemd/system-sleep/` (root, `0755`), not in a user idle chain.
+  `files/usr/lib/systemd/system-sleep/` (root, `0755`), not in a user idle chain. Boards without an
+  exposed serial console mask `serial-getty@ttyS0.service` (`-> /dev/null`) so DT `stdout-path` does not
+  stall `graphical.target`; `hayato-irq-balance.service` uses full systemd sandboxing (except
+  `ProtectKernelTunables=no` to write `/proc/irq/*/smp_affinity_list`).
 - **Checks must be able to fail**: every script shipped in `files/` has a `check-device.sh` assertion that
   fails when its effect is missing (e.g. `hayato-irq-balance` is asserted per IRQ group), and kernel options
   are read from `/boot/config-$(uname -r)`, never from the first glob match.
@@ -89,7 +92,8 @@ See [`PORTING-PMOS-NURA.md`](PORTING-PMOS-NURA.md) for the complete postmarketOS
 2. Fill `deviceinfo`:
    - `deviceinfo_arch="aarch64"` (or `x86_64`)
    - `deviceinfo_boot_type="extlinux"` | `"uefi"` | `"depthcharge"`
-   - `deviceinfo_dtb="<vendor>/<board>*.dtb"` (leave empty for ACPI-only UEFI machines)
+   - `deviceinfo_dtb="<vendor>/<board>*"` or `"<vendor>/<board>*.dtb"` (both forms work; `lib.sh` strips a
+     trailing `.dtb`, and empty means ACPI-only UEFI)
    - For Depthcharge Chromebooks also set `deviceinfo_cgpt_kpart_start`,
      `deviceinfo_cgpt_kpart_size`, `deviceinfo_depthcharge_arch`, `deviceinfo_depthcharge_board`,
      `deviceinfo_depthcharge_compression`.
