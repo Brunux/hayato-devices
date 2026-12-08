@@ -211,7 +211,7 @@ fi
 	unset HAYATO_VERSION HAYATO_ROOT_DIR HAYATO_CORE_DIR
 	DEVICES_REPO="$TMP/nowhere/devices"
 	mkdir -p "$DEVICES_REPO"
-	out="$(resolve_hayato_version 2>&1)"
+	(resolve_hayato_version >/dev/null 2>&1)
 	assert_ne 0 "$?" "a missing VERSION fails instead of stamping a stale version"
 	printf '9.8.7\n' >"$DEVICES_REPO/VERSION"
 	assert_eq "9.8.7" "$(resolve_hayato_version)" "devices/VERSION is the standalone source"

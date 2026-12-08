@@ -2,7 +2,7 @@
 # Validate device manifests, kernel flavors, fragment syntax, patches, and shell syntax.
 set -euo pipefail
 
-LIB_DEVICES_NO_AUTOLOAD=1
+export LIB_DEVICES_NO_AUTOLOAD=1
 . "$(dirname "$0")/lib-devices.sh"
 
 FAIL=0

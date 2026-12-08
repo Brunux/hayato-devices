@@ -125,9 +125,7 @@ for _alt in /sys/class/typec/port*-partner/port*-partner.*/; do
 done
 
 _dpr=""
-for _cand in /usr/local/bin/hayato-dp-resume; do
-	[ -x "$_cand" ] && _dpr="$_cand" && break
-done
+[ -x /usr/local/bin/hayato-dp-resume ] && _dpr="/usr/local/bin/hayato-dp-resume"
 if [ -x /usr/lib/systemd/system-sleep/hayato-dp-mux ]; then
 	ok "system-sleep hook restores the Type-C crosspoint after resume"
 else

@@ -1,4 +1,5 @@
 #!/bin/bash
+# shellcheck disable=SC2034
 # Shared helpers for hayato-devices kernel builds and board validation.
 # Works standalone inside hayato-devices or when sourced/invoked from hayato-core.
 

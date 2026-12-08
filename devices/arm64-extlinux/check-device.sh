@@ -24,8 +24,17 @@ else
 fi
 
 if [ -d /sys/class/drm ]; then
-	_cards="$(ls -1 /sys/class/drm 2>/dev/null | grep -E '^card[0-9]+$' | tr '\n' ' ' || true)"
-	[ -n "$_cards" ] && ok "DRM display device(s): ${_cards% }" || warn "no DRM card detected under /sys/class/drm"
+	_cards=""
+	for _c in /sys/class/drm/card[0-9]*; do
+		[ -e "$_c" ] || continue
+		_b="${_c##*/}"
+		case "$_b" in
+			*-*) continue ;;
+			*) _cards="$_cards $_b" ;;
+		esac
+	done
+	_cards="${_cards# }"
+	[ -n "$_cards" ] && ok "DRM display device(s): $_cards" || warn "no DRM card detected under /sys/class/drm"
 fi
 
 if have iw; then

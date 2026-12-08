@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: ShellCheck (errors)
-        run: shellcheck -S error scripts/*.sh
+        run: shellcheck -S warning scripts/*.sh devices/*/check-device.sh
       - name: Validate device manifests, Kconfig fragments, patches and scripts
         run: ./scripts/validate-devices.sh
       - name: Unit tests for lib-devices.sh and validate-devices.sh
