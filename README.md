@@ -22,15 +22,15 @@ in `hayato-core` or `hayato-desktop`.
 - `devices/_common/` — Shared overlay files staged into boards unless opted out via `no-common`.
 - `devices/_template/` — Copy-ready starter template for bringing up a new ARM64 board.
 - `devices/<codename>/` — Per-board `deviceinfo`, `kernel` pointer, `packages.list`, `files/` overlay, and executable `check-device.sh` witness.
-- `scripts/build-kernel.sh` — Builds and stages a source kernel (or exits `0` for `debian-pkg` targets).
-- `scripts/build-device-deb.sh` — Packages `hayato-device-<codename>` and `linux-image-hayato-<flavor>` `.deb`s for in-place `apt` upgrades.
+- `scripts/build-kernel.sh` — Builds and stages a source kernel (pass `BUILD_DEB=yes` to also build `linux-image-hayato-<flavor>.deb`), or exits `0` for `debian-pkg` targets.
+- `scripts/build-device-deb.sh` — Packages the board overlay as `hayato-device-<codename>.deb` for in-place `apt` upgrades.
 - `scripts/validate-devices.sh` — Validates manifests, shell syntax, Kconfig fragment syntax, and patch series.
 - `PORTING-PMOS-NURA.md` — Porting playbook and verified postmarketOS / Nura Linux (`pmaports`, `depthcharge-tools`, Debian `forky` mapping) notes.
 
 ## Adding a New Board
 
 1. Copy `devices/_template/` to `devices/<codename>/`.
-2. Fill in `deviceinfo` (`deviceinfo_codename`, `deviceinfo_arch`, `deviceinfo_boot_type`, `deviceinfo_dtb`, image size).
+2. Fill in `deviceinfo` (`deviceinfo_codename`, `deviceinfo_arch`, `deviceinfo_boot_type`, `deviceinfo_dtb`, `deviceinfo_image_size_mib`).
 3. Point `kernel` to `debian-arm64` (fast Debian packaged kernel) or `arm64-mainline` + matching Kconfig fragments.
 4. Put board-specific udev rules, `keyd` maps, audio configs, or sleep hooks under `devices/<codename>/files/` and hardware assertions in `check-device.sh`.
 5. Validate with `./scripts/validate-devices.sh` and `./tests/run.sh`.
@@ -47,9 +47,9 @@ in `hayato-core` or `hayato-desktop`.
 # Lint shell scripts
 shellcheck -S error scripts/*.sh devices/*/check-device.sh
 
-# Build kernel for a source-built board (default: google-asurada)
-DEVICE=google-asurada ./scripts/build-kernel.sh
+# Build kernel (and kernel .deb with BUILD_DEB=yes) for a source-built board
+DEVICE=google-asurada BUILD_DEB=yes ./scripts/build-kernel.sh
 
-# Package board overlay (+ kernel when source-built) as .deb(s)
+# Package board overlay as hayato-device-<codename>.deb
 DEVICE=google-asurada ./scripts/build-device-deb.sh
 ```
