@@ -1,31 +1,55 @@
 # `hayato-devices`
 
-Hardware definitions and Linux kernel recipes for [Hayato](https://github.com/Brunux/Hayato).
+Declarative hardware definitions, board overlays, and Linux kernel recipes for
+[Hayato](https://github.com/Brunux/Hayato). All board-specific quirks (kernel configs, DTBs,
+udev rules, keyd maps, audio UCM/ALSA configs, IRQ affinity, and sleep hooks) live here—never
+in `hayato-core` or `hayato-desktop`.
 
-## Structure
+## Supported Targets
 
-- `kernels/debian-arm64/` — Debian `forky` packaged `linux-image-arm64` kernel (`KERNEL_SOURCE_TYPE="debian-pkg"`); skips kernel compilation and stays updated via `apt upgrade` + `/etc/kernel/postinst.d/zz-hayato-boot`.
-- `kernels/arm64-mainline/` — Pinned Linux mainline LTS recipe with modular `base.config` and
-  reusable SoC `fragments/*.config` for new ARM64 boards.
-- `kernels/mediatek-mt81/` — Kernel `7.2.7` and MediaTek MT8192/MT8186/MT8183 patches (used by `google-asurada` and `google-kukui`).
-- `devices/_template/` — Copy-ready starter template for adding a new board.
-- `devices/google-asurada/` — Google Hayato Chromebook (MediaTek MT8192, `depthcharge`).
-- `devices/google-kukui/` — Google Kukui / Krane / Kodama / Kakadu / Katsu / Jacuzzi Chromebooks (MediaTek MT8183, `depthcharge`).
-- `devices/arm64-uefi/` — ARM64 Generic UEFI target (`uefi` boot, `debian-arm64` `linux-image-arm64`).
-- `devices/arm64-extlinux/` — ARM64 Generic U-Boot / SBC target (`extlinux` boot, `debian-arm64` `linux-image-arm64`).
-- `PORTING-PMOS-NURA.md` — Porting playbook and verified postmarketOS / Nura Linux (`pmaports`, `pmbootstrap`, `depthcharge-tools`, Debian `forky` mapping) findings for adding new boards.
-- `scripts/build-kernel.sh` — Builds and stages a source kernel (`BUILD_DEB=yes` optional), or exits `0` when using a `debian-pkg` kernel.
-- `scripts/validate-devices.sh` — Schema, Kconfig fragment syntax, patch series, and shell check.
+| Target (`DEVICE=`) | Hardware / Platform | Kernel Recipe | Boot Backend |
+|---|---|---|---|
+| `google-asurada` | Google Asurada Chromebooks (MT8192: Acer Spin 513 `hayato`, `spherion`) | `mediatek-mt81` (`7.2.7`) | `depthcharge` |
+| `google-kukui` | Google Kukui Chromebooks (MT8183: Lenovo Duet `krane`, `kodama`, `kakadu`, `katsu`, `jacuzzi`) | `mediatek-mt81` (`7.2.7`) | `depthcharge` |
+| `arm64-uefi` | Generic ARM64 UEFI laptops, desktops & VMs | `debian-arm64` (`linux-image-arm64`) | `uefi` (`systemd-boot`) |
+| `arm64-extlinux` | Generic ARM64 U-Boot SBCs | `debian-arm64` (`linux-image-arm64`) | `extlinux` |
 
-## Usage
+## Repository Structure
+
+- `kernels/debian-arm64/` — Debian `forky` packaged `linux-image-arm64` (`KERNEL_SOURCE_TYPE="debian-pkg"`); skips kernel compilation and upgrades cleanly via `apt` + `/etc/kernel/postinst.d/zz-hayato-boot`.
+- `kernels/arm64-mainline/` — Pinned Linux mainline LTS recipe with modular `base.config` and composable SoC `fragments/*.config` (`chromebook-ec`, `rockchip-rk3588`, `qcom-laptop`, `rpi5`) for new ARM64 boards.
+- `kernels/mediatek-mt81/` — Kernel `7.2.7` config and MediaTek MT8192/MT8186/MT8183 patch series shared by `google-asurada` and `google-kukui`.
+- `devices/_common/` — Shared overlay files staged into boards unless opted out via `no-common`.
+- `devices/_template/` — Copy-ready starter template for bringing up a new ARM64 board.
+- `devices/<codename>/` — Per-board `deviceinfo`, `kernel` pointer, `packages.list`, `files/` overlay, and executable `check-device.sh` witness.
+- `scripts/build-kernel.sh` — Builds and stages a source kernel (or exits `0` for `debian-pkg` targets).
+- `scripts/build-device-deb.sh` — Packages `hayato-device-<codename>` and `linux-image-hayato-<flavor>` `.deb`s for in-place `apt` upgrades.
+- `scripts/validate-devices.sh` — Validates manifests, shell syntax, Kconfig fragment syntax, and patch series.
+- `PORTING-PMOS-NURA.md` — Porting playbook and verified postmarketOS / Nura Linux (`pmaports`, `depthcharge-tools`, Debian `forky` mapping) notes.
+
+## Adding a New Board
+
+1. Copy `devices/_template/` to `devices/<codename>/`.
+2. Fill in `deviceinfo` (`deviceinfo_codename`, `deviceinfo_arch`, `deviceinfo_boot_type`, `deviceinfo_dtb`, image size).
+3. Point `kernel` to `debian-arm64` (fast Debian packaged kernel) or `arm64-mainline` + matching Kconfig fragments.
+4. Put board-specific udev rules, `keyd` maps, audio configs, or sleep hooks under `devices/<codename>/files/` and hardware assertions in `check-device.sh`.
+5. Validate with `./scripts/validate-devices.sh` and `./tests/run.sh`.
+
+## Usage & Verification
 
 ```sh
-# Validate all devices and kernel recipes
+# Validate all device definitions, Kconfig fragments, and patch series
 ./scripts/validate-devices.sh
+
+# Run devices unit tests (manifest validation, lib-devices, kernel/device .deb packaging)
+./tests/run.sh
+
+# Lint shell scripts
+shellcheck -S error scripts/*.sh devices/*/check-device.sh
 
 # Build kernel for a source-built board (default: google-asurada)
 DEVICE=google-asurada ./scripts/build-kernel.sh
 
-# Debian-packaged targets (arm64-uefi, arm64-extlinux) skip source compilation
-DEVICE=arm64-uefi ./scripts/build-kernel.sh
+# Package board overlay (+ kernel when source-built) as .deb(s)
+DEVICE=google-asurada ./scripts/build-device-deb.sh
 ```
