@@ -1,156 +1,142 @@
-# Porting Devices from postmarketOS & Nura Linux to Hayato
+# Porting Devices from postmarketOS & Nura Linux to Hayato (0.8.0)
 
-This guide captures verified findings and conventions from porting `google-asurada` (MT8192)
-and `google-kukui` (MT8183) from postmarketOS (`pmaports`) and Nura Linux (`nura/pmaports`,
-`ondev2`, and `pmbootstrap`) into `hayato-devices`. Use it as the checklist when adding new
-ARM64 boards or Chromebooks.
+Checklist and verified porting notes from bringing up `google-asurada` (MT8192) and `google-kukui` (MT8183) on Hayato OS `0.8.0` using upstream postmarketOS (`pmaports`), Nura Linux, and `depthcharge-tools` metadata.
 
----
+## At a Glance
+
+| Upstream Artifact (`pmaports`) | Hayato Destination (`devices/<codename>/`) |
+|---|---|
+| `deviceinfo` | `deviceinfo` (double quotes only; parsed by Bash and Rust) |
+| `APKBUILD` dependencies | `packages.list` (mapped to Debian `forky` package names) |
+| `modules-initfs` | `modules-initfs` (early-boot modules injected into initramfs) |
+| Kernel config + `*.patch` | `kernels/arm64-mainline/` fragments or dedicated `kernels/<flavor>/` |
+| Board udev, `keyd`, UCM2, firmware, sleep hooks | `files/` overlay (plus shared quirks in `devices/_common/files/`) |
+| Post-install verification | `check-device.sh` (`0755`, installed as `/usr/libexec/hayato/check/20-device.sh`) |
 
 ## 1. Upstream Sources to Inspect First
 
 For a target board `<vendor>-<codename>` in `pmaports` (postmarketOS / Nura):
 
-1. `device/community/device-<vendor>-<codename>/` (or `device/testing/`):
-   - `deviceinfo` -> architecture, DTB glob, image sizes, and Depthcharge / bootloader parameters.
-   - `APKBUILD` -> package dependencies (`firmware-*`, `alsa-ucm-conf*`, `keyd`), initramfs hooks,
-     udev rules, systemd units, and post-install notes.
-   - `modules-initfs` -> early-boot kernel modules (panels, bridges, touchscreens, Type-C/EC,
-     remoteproc, USB storage).
-2. Shared SoC package `device/community/soc-<vendor>-<soc>/` and `postmarketos-cros-common` (for
-   Chromebooks).
-3. Kernel recipe `main/linux-postmarketos-<family>/` or distro kernel packaging:
-   - `config.<arch>` + out-of-tree `*.patch` series required for hardware regressions.
-4. `depthcharge-tools` board metadata (installed at `/usr/lib/python3/dist-packages/depthcharge_tools/boards.ini`):
-   - Confirms `codename`, `dt-compatible`, `hwid-match`, and `image-max-size` caps per board.
+1. **`device/community/device-<vendor>-<codename>/`** (or `device/testing/`):
+   - `deviceinfo`: architecture, DTB glob, image sizes, and Depthcharge/bootloader settings.
+   - `APKBUILD`: firmware packages, `alsa-ucm-conf*`, `keyd`, initramfs hooks, udev rules, and systemd units.
+   - `modules-initfs`: early-boot modules (panels, bridges, touchscreens, Type-C/EC, remoteproc, USB storage).
+2. **Shared SoC packages**: `device/community/soc-<vendor>-<soc>/` and `postmarketos-cros-common` (for Chromebooks).
+3. **Kernel recipe**: `main/linux-postmarketos-<family>/` for `config.<arch>` and out-of-tree `*.patch` fixes.
+4. **`depthcharge-tools` board database** (`/usr/lib/python3/dist-packages/depthcharge_tools/boards.ini`): confirms `codename`, `dt-compatible`, `hwid-match`, and `image-max-size`.
 
-> **Upstream Nura `ondev2` vs `pmbootstrap` Finding**
-> When inspecting Nura's `ondev2` (`src/install_steps.c`), `od2_install_step_create_partition_table_cgpt()`
-> was still unimplemented (`return -1`), while Nura wiki ChromeOS crosh slot-overwrite instructions
-> reference `Nura_boot` / `Nura_root` labels. For full standalone GPT partitioning on Depthcharge
-> Chromebooks, `pmbootstrap` (`pmb/install/partition.py`, `pmb/install/format.py`) and Hayato
-> (`core/scripts/lib-cgpt.sh`, `hayato installer`) both use the standard 3-partition layout
-> (`pmOS_kernel`, `pmOS_boot`, `pmOS_root`) with `-S 1 -T 5 -P 10`.
-
----
+> [!NOTE]
+> When auditing Nura's `ondev2` (`src/install_steps.c`), `od2_install_step_create_partition_table_cgpt()` was unimplemented (`return -1`). For standalone GPT partitioning on Depthcharge Chromebooks, both `pmbootstrap` (`pmb/install/partition.py`) and Hayato (`core/scripts/lib-cgpt.sh`, `hayato installer`) use the 3-partition layout (`pmOS_kernel`, `pmOS_boot`, `pmOS_root`) with `-S 1 -T 5 -P 10`.
 
 ## 2. Creating `devices/<codename>/`
 
-Start from `devices/_template/` and preserve the exact schema expected by
-`devices/scripts/validate-devices.sh`, `core/scripts/lib.sh`, and `hayato installer`.
+Start from `devices/_template/` for `extlinux`/`uefi` boards, or copy `devices/google-asurada/` for ChromeOS `depthcharge` boards.
 
-| File | Purpose in Hayato |
+| File | Purpose |
 |---|---|
-| `deviceinfo` | Hardware and bootloader metadata (double quotes only; parsed by both Bash and Rust) |
-| `kernel` | Kernel flavor name under `kernels/` (`mediatek-mt81`, `arm64-mainline`, or `debian-arm64`) |
-| `kernel-fragments` | Optional lines naming `kernels/<flavor>/fragments/<name>.config` |
+| `deviceinfo` | Hardware and bootloader metadata (double quotes only) |
+| `kernel` | Kernel flavor under `kernels/` (`debian-arm64`, `arm64-mainline`, or `mediatek-mt81`) |
+| `kernel-fragments` | Optional lines naming `kernels/<flavor>/fragments/<name>.config` (omit `.config`) |
 | `kernel.config` | Optional board-only Kconfig delta merged after fragments |
-| `kernel-cmdline.conf` | Kernel command-line tokens appended before `root=UUID=...` (always end with newline or relies on `make-kpart.sh` space normalization) |
+| `kernel-cmdline.conf` | Kernel command-line tokens appended before `root=UUID=...` |
 | `modules-initfs` | Early-boot module list (`#` comments allowed) |
-| `packages.list` | Debian `forky` packages needed on target (firmware, boot tools, `keyd`, `i2c-tools`, etc.) |
-| `check-device.sh` | Executable (`0755`) runtime hardware audit installed to `/usr/libexec/hayato/check/20-device.sh` |
-| `files/` | Target `/` overlay for board-specific udev rules, `keyd` maps, UCM2 symlinks, firmware links, and IRQ scripts |
+| `packages.list` | Debian `forky` packages (firmware, boot tools, `keyd`, `i2c-tools`, etc.) |
+| `no-common` | Optional list of paths (relative to `files/`) to opt out of `devices/_common/files/` |
+| `check-device.sh` | Executable (`0755`) runtime hardware witness |
+| `files/` | Target `/` overlay for board-only udev rules, `keyd` maps, UCM2/firmware links, and hooks |
 
-### `deviceinfo` Rules
+### Key `deviceinfo` Rules
+
 - `deviceinfo_codename` **must match** the directory name under `devices/devices/`.
-- `deviceinfo_boot_type` selects one of the three `core/boot/` backends:
-  - `"depthcharge"` (ChromeOS `cgpt` + `depthchargectl`)
-  - `"uefi"` (GPT `hayato_efi` `vfat` ESP + `systemd-boot`)
-  - `"extlinux"` (U-Boot SBC GPT `hayato_boot` starting at `deviceinfo_extlinux_start_mib`, default `16`)
-- Leave `deviceinfo_dtb=""` only for ACPI-only UEFI targets (`arm64-uefi`) or multi-DTB generic targets using `/boot/dtbs/` syncing. For board builds, set e.g. `deviceinfo_dtb="mediatek/mt8183-kukui*"`.
-- On dual-MMC Chromebooks where both eMMC and SD/USB readers may report `RM=0`, set `deviceinfo_install_target="/dev/mmcblk0"` so the installer defaults to internal storage while still blocking active media via `check_machine_safety()`.
+- `deviceinfo_boot_type` selects one of `core/boot/{depthcharge,uefi,extlinux}.sh`:
+  - `"depthcharge"`: ChromeOS `cgpt` + `depthchargectl`.
+  - `"uefi"`: GPT `hayato_efi` (`vfat`) + `systemd-boot` with `hayato-prev.conf` rollback slot.
+  - `"extlinux"`: GPT `hayato_boot` starting at `deviceinfo_extlinux_start_mib` (default `16`).
+- `deviceinfo_dtb` accepts globs with or without `.dtb` (e.g., `"mediatek/mt8183-kukui*"`). Leave `""` for ACPI-only UEFI targets (`arm64-uefi`) or multi-DTB generic targets using `/boot/dtbs/` syncing (`arm64-extlinux`).
+- On dual-MMC Chromebooks where both eMMC and SD readers report `RM=0`, set `deviceinfo_install_target="/dev/mmcblk0"` so the installer defaults to internal storage while still blocking active media via `check_machine_safety()`.
 
----
+## 3. Kernel Recipe & Kconfig Decisions
 
-## 3. Kernel Family & Kconfig Decisions
+| Recipe | Version / Source | Notes |
+|---|---|---|
+| `debian-arm64` | Debian `forky` `linux-image-arm64` | Zero-compile kernel upgraded in-place via `apt` + `zz-hayato-boot` |
+| `arm64-mainline` | `6.12.28` LTS | Preferred for new boards; merges `defconfig` + `base.config` + `fragments/{chromebook-ec,qcom-laptop,rockchip-rk3588,rpi5}.config` + board `kernel.config` |
+| `mediatek-mt81` | `7.2.7` + 10 patches in `patches/series` | Shared by `google-asurada` and `google-kukui`; includes `mt8183-fix-bluetooth.patch`, `mt8192-asurada-external-display.patch`, `mtk-pmdomain.patch`, two bounded `sbs-battery-*` patches, and five reserved `mt8186-*` patches |
 
-- **`mediatek-mt81`**: Custom `7.2.7` source tree with MediaTek MT8192/MT8183/MT8186 patches
-  (including `mt8183-fix-bluetooth.patch`, which restores v5.17 `8250_mtk.c` UART flow control for
-  MT8183 Bluetooth). Both `google-asurada` and `google-kukui` share this compiled stage.
-- **`arm64-mainline`**: Preferred template for new ARM64 boards. Merges upstream `defconfig` +
-  `kernels/arm64-mainline/base.config` (Hayato tuning: `HZ_1000`, MGLRU, `schedutil`, `zram`, `kyber`,
-  THP `madvise`, systemd cgroups/PSI) + SoC fragments (`fragments/*.config`) + optional board `kernel.config`.
-- **`debian-arm64`**: Uses Debian `forky` `linux-image-arm64` (`KERNEL_SOURCE_TYPE="debian-pkg"`), upgraded in-place via `apt`.
+Before building, verify:
 
-### Critical Kconfig & Initramfs Checks Before Building
-1. **USB live-boot support for tablet/detachable devices lacking microSD** (e.g., Kukui `krane`, `kodama`):
-   - Verify `CONFIG_USB_XHCI_MTK=y` (or SoC xHCI driver), `CONFIG_USB_STORAGE=m`, `CONFIG_USB_UAS=m`, and `CONFIG_EXT4_FS=y` in kernel config so USB sticks enumerate reliably.
-2. **Early display, touchscreen, EC, Type-C, battery, and remoteproc**:
-   - Check `modules-initfs` against built-in vs modular drivers (`drm`, panels, bridges, `atmel_mxt_ts`, `elan_i2c`, `goodix_ts`, `i2c_hid_of*`, `cros_ec_typec`, `mtk_scp`, `sbs_battery`).
-
----
+1. **USB live-boot support** on detachables/tablets lacking microSD (e.g., Kukui `krane`, `kodama`): confirm SoC xHCI driver (`CONFIG_USB_XHCI_MTK=y`), `CONFIG_USB_STORAGE=m`, `CONFIG_USB_UAS=m`, and `CONFIG_EXT4_FS=y`.
+2. **Early display, input, EC, Type-C, battery, and remoteproc** modules in `modules-initfs` (`drm`, panels, bridges, `atmel_mxt_ts`, `elan_i2c`, `goodix_ts`, `i2c_hid_of*`, `cros_ec_typec`, `mtk_scp`, `sbs_battery`).
 
 ## 4. Mapping Alpine/pmOS Concepts to Debian `forky`
 
-### Bootloader Packages (Depthcharge)
-Alpine's `vboot-utils` + `depthcharge-tools` split differently in Debian `forky`:
-- Install **all three** in `packages.list`:
-  - `cgpt`
-  - `vboot-kernel-utils` (provides `futility`; `vboot-utils` alone omits `futility` and `cgpt`!)
-  - `depthcharge-tools` (provides `depthchargectl`)
+### Depthcharge Bootloader Packages
 
-### Family-Wide `deviceinfo_depthcharge_board` vs `image-max-size`
-- In `depthcharge-tools/boards.ini`, individual Chromebook boards sometimes enforce smaller
-  FIT limits (for example, `[boards/arm64/mt8183/kukui]` caps `image-max-size = 512 MiB`, while some older Depthcharge targets cap 32 MiB), and board compatibles like `google,asurada` vs `mediatek,mt8192` can differ.
-- Setting `deviceinfo_depthcharge_board` to the SoC family (`"mt8183"` or `"mt8192"`) matches root DT compatibles across variants (`kukui`, `krane`, `kodama`, `kakadu`, `katsu`, `jacuzzi-*`), while `core/scripts/make-kpart.sh` stages **only** DTBs matched by `deviceinfo_dtb`. This prevents bloating the FIT image with unrelated vendor DTBs while covering the entire family in one image.
+Alpine's `vboot-utils` + `depthcharge-tools` split across three Debian `forky` packages. Include all three in `packages.list`:
+
+- `cgpt`
+- `vboot-kernel-utils` (provides `futility`; `vboot-utils` alone omits both `futility` and `cgpt`)
+- `depthcharge-tools` (provides `depthchargectl`)
+
+### SoC Family `deviceinfo_depthcharge_board`
+
+In `depthcharge-tools/boards.ini`, individual boards can enforce tighter `image-max-size` limits or have root DT compatibles that differ from the board codename. Setting `deviceinfo_depthcharge_board` to the SoC family (`"mt8183"` or `"mt8192"`) covers every variant (`kukui`, `krane`, `kodama`, `kakadu`, `katsu`, `jacuzzi-*`), while `core/scripts/make-kpart.sh` packages only the DTBs matched by `deviceinfo_dtb`.
 
 ### Firmware Filenames (`non-free-firmware`)
-- Compare exact DT `firmware-name` strings and kernel `request_firmware()` logs against Debian packages (`firmware-mediatek`, `firmware-atheros`, `firmware-realtek`, `firmware-qcom-soc`, etc.).
-- **Case study (`google-kukui`)**:
-  - `mtk_scp` loads `mediatek/mt8183/scp.img` (`firmware-mediatek`).
-  - `ath10k` QCA6174 SDIO loads `ath10k/QCA6174/hw3.0/firmware-sdio-6.bin` (`firmware-atheros`).
-  - **Missing filename**: Debian's `firmware-atheros` ships `qca/nvm_00440302_i2s_eu.bin` without `qca/nvm_00440302_i2s.bin`. Fix cleanly inside `devices/google-kukui/files/usr/lib/firmware/qca/` with a relative symlink rather than touching `hayato-core`.
+
+Compare DT `firmware-name` strings and `dmesg` `request_firmware()` messages against Debian packages (`firmware-mediatek`, `firmware-atheros`, `firmware-realtek`, `firmware-qcom-soc`, etc.).
+
+- **`google-kukui` case study**: Debian's `firmware-atheros` ships `qca/nvm_00440302_i2s_eu.bin` without `qca/nvm_00440302_i2s.bin`. The fix lives as a relative symlink inside `devices/google-kukui/files/usr/lib/firmware/qca/nvm_00440302_i2s.bin`.
 
 ### ALSA UCM2 15-Character Card Name Truncation
-- ALSA card shortnames truncate at 15 bytes (e.g. `mt8183_da7219_max98357` -> `mt8183_da7219_m`).
-- Upstream `alsa-ucm-conf-cros` `0.8` lacked `mt8183` profiles, while Debian `alsa-ucm-conf` shipped `conf.d/mt8183_da7219_r` (`rt1015p`) but omitted `conf.d/mt8183_da7219_m`.
-- Stage relative symlinks under `devices/<codename>/files/usr/share/alsa/ucm2/conf.d/` matching the truncated kernel card IDs (`check-device.sh` should test all expected `conf.d/*.conf` paths and `/proc/asound/cards`).
 
-### Keyboard (`keyd`), Detachable Bases, & Switch Exclusions
-- ChromeOS keyboards emit action keys on the top row without raw `F1`-`F10` unless mapped via `keyd`.
-- Always check `evtest` / `libinput list-devices` for:
-  1. USB/pogo detachable VID:PIDs (e.g. Google Hammer `18d1:503c`, `503d`, `5044`, `5050`, `5057`, etc.).
-  2. Non-keyboard `cros_ec` event nodes sharing `0000:0000` (lid switch `EV_SW`, tablet-mode switch, headset jack) — exclude their `keyd` ID hashes (e.g. `-0000:0000:c68a2d8e`) so `keyd` never swallows tablet-mode or lid transitions.
-  3. Keep lock/sleep (`KEY_SLEEP`) ungrabbed so `systemd-logind` / `swaylock` handle suspend cleanly.
+ALSA card shortnames truncate at 15 bytes (e.g., `mt8183_da7219_max98357` becomes `mt8183_da7219_m`). Ship relative symlinks under `devices/<codename>/files/usr/share/alsa/ucm2/conf.d/` matching the truncated kernel card IDs, and assert them in `check-device.sh`.
 
-### Internal Panel Outputs (`eDP-*` vs `DSI-*`) & IRQ Balancing
-- Clamshell Chromebooks typically expose `eDP-1`, while tablets (`krane`) expose `DSI-1`. Keep desktop panel discovery generic (`eDP-*` | `DSI-*`) in `hayato` rather than board-specific.
-- When `cros_ec` or audio IRQs share CPU0 with high-throughput eMMC/SD controllers (`11230000.mmc`, `11240000.mmc`), ship a `hayato-irq-balance` helper + systemd unit in `devices/<codename>/files/` to steer storage IRQs onto another core.
+- **`google-kukui` case study**: `devices/google-kukui/files/usr/share/alsa/ucm2/conf.d/mt8183_da7219_m` provides the missing symlink alongside Debian's `mt8183_da7219_r`.
 
----
+### Keyboard (`keyd`), Detachables & Switch Exclusions
+
+Inspect `evtest` / `libinput list-devices` on hardware to verify:
+
+1. USB/pogo detachable VID:PIDs (e.g., Google Hammer bases such as `18d1:503c`, `503d`, `5044`, `5050`, `5057`).
+2. Non-keyboard `cros_ec` event nodes sharing `0000:0000` (lid switch `EV_SW`, tablet-mode switch, power/volume buttons, headset jack). Exclude their `keyd` ID hashes (for example `-0000:0000:c68a2d8e` and `-0000:0000:3c5e67dc` on `google-kukui`) so `keyd` never swallows switch events. Re-check hashes after kernel bumps.
+3. Keep `KEY_SLEEP` ungrabbed so `systemd-logind` / `swaylock` handles suspend cleanly.
+
+### Shared Overlays, Panels, Serial Console & IRQ Affinity
+
+- **Shared helpers** (`devices/_common/files/`): `hayato-irq-balance` (script, unit, and `system-sleep/` hook) reads each board's `files/etc/hayato/irq-balance.conf` table to steer high-throughput storage IRQs off CPU0. `keyd.service.d/10-clean-stop.conf` sets `SuccessExitStatus=15` to silence SIGTERM shutdown warnings.
+- **Board-specific hooks**: `google-asurada` ships `90-hayato-dp-mux.rules`, `hayato-dp-mux`, `hayato-dp-resume`, and `system-sleep/hayato-dp-mux` for the ANX7625 Type-C DisplayPort mux. Both `google-asurada` and `google-kukui` mask `serial-getty@ttyS0.service` so DT `stdout-path` does not stall `graphical.target`.
+- **Internal panels**: clamshells expose `eDP-*` and tablets expose `DSI-*`; keep panel handling generic in `hayato-desktop`.
 
 ## 5. Bootloader & Pure-Rust Installer Contract
 
-When adding a new board, verify all three layers understand its geometry:
+Verify both layers match the new board's geometry:
 
-1. **Depthcharge GPT & Flashing (`core/scripts/lib-cgpt.sh`)**:
-   - Zeros first 34 and last 33 sectors before `parted mktable gpt` (writes protective MBR required by Linux) + `cgpt create`.
-   - `p1` `pmOS_kernel` (`-t kernel -S 1 -T 5 -P 10`, >=128 MiB / `262144` sectors on `google-asurada`/`google-kukui`).
-   - `p2` `pmOS_boot` (`-t efi`, `ext2`, >=512 MiB floor matching `pmbootstrap` `sanity_check_boot_size`).
-   - `p3` `pmOS_root` (`-t data`, `ext4`, ending at `TOTAL - ROOT_START - 33` so secondary GPT is preserved).
-   - `core/scripts/make-kpart.sh` invokes `depthchargectl build --root none` (`depthchargectl` injects `kern_guid=%U` itself).
-   - Uses `findmnt -rn -S <part>` (never `mountpoint -q`) and requires `udisks2` stopped during partitioning.
+1. **Depthcharge GPT (`core/scripts/lib-cgpt.sh`)**:
+   - Zeros the first 34 and last 33 sectors before `parted -s <disk> mktable gpt` (protective MBR) and `cgpt create`.
+   - `p1` `pmOS_kernel` (`-t kernel -S 1 -T 5 -P 10`, default `262144` sectors / `128 MiB`).
+   - `p2` `pmOS_boot` (`-t efi`, `ext2`, minimum `512 MiB`).
+   - `p3` `pmOS_root` (`-t data`, `ext4`, size `TOTAL - ROOT_START - 33` to preserve the secondary GPT).
+   - `core/scripts/make-kpart.sh` invokes `depthchargectl build --root none` (`depthchargectl` prepends `kern_guid=%U` itself).
+   - All writes are read back and verified (`kpart_write_verified`). Refuses mounted targets via `findmnt -rn -S` and requires stopping `udisks2`.
 
 2. **Pure-Rust `hayato installer` (`desktop/rust/crates/hayato-cli/src/installer/`)**:
-   - **Pre-flight power (`preflight::detect_power_from`)**: inspect `/sys/class/power_supply/*` by `type` (`"Mains"` / `"USB"` + `online == "1"`, `"Battery"` ignoring `scope == "Device"` stylus/HID batteries) with `AC`/`ADP`/`BAT` fallback — ChromeOS boards expose `CROS_USBPD_CHARGER*` and `sbs-*-000b` instead of ACPI `AC`/`BAT0`.
-   - **Target safety (`preflight::check_machine_safety`)**: blocks installation onto any disk hosting `/`, `/boot`, `/boot/efi`, or the active `kern_guid` partition in both TUI pre-flight and headless `apply`.
-   - **UI labels & diagrams (`installer/ui.rs`)**: dynamically render `cgpt_kpart_size`, `boot_size_mib`, and `boot_filesystem`, and show Depthcharge reboot instructions covering both `"internal disk"` menus (MT8192) and legacy `Ctrl+D` screens (MT8183).
+   - `preflight::detect_power_from` scans `/sys/class/power_supply/*` by `type` (`"Mains"` / `"USB"` + `online == "1"`, `"Battery"` ignoring `scope == "Device"` stylus/HID batteries) with `AC`/`ADP`/`BAT` fallback for ChromeOS `CROS_USBPD_CHARGER*` and `sbs-*-000b`.
+   - `preflight::check_machine_safety` blocks installation onto any disk hosting `/`, `/boot`, `/boot/efi`, or the active `kern_guid` partition.
+   - `ui.rs` dynamically reads `deviceinfo` geometry and covers both `"internal disk"` menus (MT8192) and legacy `Ctrl+D` screens (MT8183).
 
----
+## 6. Validation Workflow
 
-## 6. Validation Workflow for Every New Port
+```sh
+# 1. Validate board definitions, Kconfig syntax, permissions, and patch series
+./devices/scripts/validate-devices.sh
 
-1. Validate board files and Kconfig syntax inside `devices/`:
-   ```sh
-   ./devices/scripts/validate-devices.sh
-   ```
-2. Validate full umbrella integration (including desktop/core):
-   ```sh
-   ./build.sh validate
-   ```
-3. Build rootfs and compressed `.img.xz` for hardware testing:
-   ```sh
-   DEVICE=<codename> ./build.sh all
-   DEVICE=<codename> ./build.sh release /tmp/release-<codename>
-   ```
-4. Boot on real hardware from microSD or USB (`Ctrl+U` / `"external disk"`), verify `hayato installer --check`, test `check-system.sh` (which executes `20-device.sh`), inspect `dmesg` for missing firmware or UCM2 errors, and record the test output in Umbrella `reports/`.
+# 2. Validate full umbrella integration (core + devices + desktop)
+./build.sh validate
+
+# 3. Build rootfs and compressed release image for hardware testing
+DEVICE=<codename> ./build.sh all
+DEVICE=<codename> ./build.sh release /tmp/release-<codename>
+```
+
+Boot the resulting image from microSD or USB (`Ctrl+U` / `"external disk"`), run `hayato installer --check` and `/usr/local/sbin/check-system.sh` (which invokes `20-device.sh`), inspect `dmesg` for missing firmware or UCM2 errors, and record the hardware report under `reports/` in the umbrella repository.
